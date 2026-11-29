@@ -1,5 +1,5 @@
 -- ========================================================
---   RIPPER BLA STANDALONE (FAST RAYCAST DURING BREAK + NO DAMAGE CONFIG)
+--   RIPPER BLA STANDALONE (FAST RAYCAST DURING BREAK + NO DAMAGE CONFIG + CRUCIFIX 60)
 -- ========================================================
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -42,14 +42,9 @@ local RIPPER_CONFIG = {
 	Crucifixion = {
 		Type = "Guiding",
 		Enabled = true,
-		Range = 51,
+		Range = 60,
 		Resist = false,
 		Break = true,
-	},
-	Death = {
-		Type = "Guiding",
-		Hints = { "Death", "Hints", "Go", "Here" },
-		Cause = "Ripper",
 	},
 }
 
@@ -64,6 +59,7 @@ local isJumpscaring = false
 local blaTriggered = false
 local entityModel = nil
 local TriggerJumpscareSequence = nil
+local TryCrucifixIfInRange = nil
 
 -- ========================================================
 -- TIỆN ÍCH FILE, ASSET & ÂM THANH
@@ -238,28 +234,6 @@ local function GiveAchievement()
 	end)
 end
 
-local function SendDeathHintAndCause()
-	pcall(function()
-		GameStats["Player_" .. LocalPlayer.Name].Total.DeathCause.Value = RIPPER_CONFIG.Death.Cause
-	end)
-
-	task.spawn(function()
-		if #RIPPER_CONFIG.Death.Hints <= 0 then return end
-		local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
-		local deathGui = playerGui and playerGui:FindFirstChild("MainUI") and playerGui.MainUI:FindFirstChild("Death")
-		if deathGui then
-			deathGui:GetPropertyChangedSignal("Visible"):Wait()
-		end
-
-		local deathHintRemote = RemotesFolder:FindFirstChild("DeathHint")
-		if deathHintRemote and type(firesignal) == "function" then
-			pcall(function()
-				firesignal(deathHintRemote.OnClientEvent, RIPPER_CONFIG.Death.Hints, RIPPER_CONFIG.Death.Type)
-			end)
-		end
-	end)
-end
-
 local earthquakeAsset = nil
 local function TriggerEarthquake()
 	if not RIPPER_CONFIG.Earthquake.Enabled then return end
@@ -370,7 +344,7 @@ local function FlashRoomRed(targetRoom, holdSeconds, fadeSeconds)
 end
 
 -- ========================================================
--- CRUCIFIXION
+-- CRUCIFIXION (PHẠM VI 60, HOẠT ĐỘNG KHI CHẠY & PHÁ CỬA, CHẶN JUMPSCARE)
 -- ========================================================
 local repentanceAsset = nil
 local function ShowCrucifixFace(model)
@@ -402,39 +376,67 @@ local function ShowCrucifixFace(model)
 	end
 end
 
+local function IsCrucifixTool(tool)
+	if not tool or not tool:IsA("Tool") then return false end
+	local lowerName = tool.Name:lower()
+	return lowerName:find("crucifix") ~= nil
+		or lowerName:find("cruxy") ~= nil
+		or tool:HasTag("Crucifix")
+		or tool:HasTag("Cruxy")
+end
+
 local function HasEquippedCrucifix(char)
 	local tool = char and char:FindFirstChildOfClass("Tool")
-	if tool and (tool.Name == "Crucifix" or tool:HasTag("Crucifix")) then
+	if IsCrucifixTool(tool) then
 		return true, tool
 	end
 	return false, nil
 end
 
 local function CrucifixEntity(model, char)
-	if not model or not model.Parent or isBanished or isJumpscaring then return false end
+	if not model or not model.Parent or isBanished then return false end
+
+	-- Chặn ngay mọi jumpscare đang chạy hoặc chuẩn bị chạy
+	isBanished = true
+	isJumpscaring = false
+	isPaused = true
+	model:SetAttribute("BeingBanished", true)
+	model:SetAttribute("Paused", true)
+
+	for _, s in ipairs(model:GetDescendants()) do
+		if s:IsA("Sound") and not s:GetAttribute("VolumeIgnore") then
+			pcall(function() s:Stop() end)
+		end
+	end
 
 	if not repentanceAsset then
 		repentanceAsset = LoadInstanceFromUrl(SPAWNER_ROOT .. "/Assets/Repentance.rbxm", "Spawner_Repentance.rbxm")
 	end
-	if not repentanceAsset then
-		return false
-	end
 
 	local entityPivot = model:GetPivot()
+	if not repentanceAsset then
+		pcall(function() model:Destroy() end)
+		return true
+	end
+
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { char, model }
 
 	local groundHit = Workspace:Raycast(entityPivot.Position, Vector3.new(0, -1000, 0), params)
-	if not groundHit then
-		return false
-	end
+	local anchorPos = groundHit and groundHit.Position or (entityPivot.Position - Vector3.new(0, 3, 0))
 
-	isBanished = true
-	isPaused = true
-	model:SetAttribute("BeingBanished", true)
-	model:SetAttribute("Paused", true)
 	ShowCrucifixFace(model)
+
+	local MainGameMod = LocalPlayer:FindFirstChild("PlayerGui")
+		and LocalPlayer.PlayerGui:FindFirstChild("MainUI")
+		and LocalPlayer.PlayerGui.MainUI:FindFirstChild("Initiator")
+		and LocalPlayer.PlayerGui.MainUI.Initiator:FindFirstChild("Main_Game")
+	local MainGame = (MainGameMod and MainGameMod:IsA("ModuleScript")) and (select(2, pcall(require, MainGameMod))) or nil
+	local CamShaker = MainGame and MainGame.camShaker
+	local TheShake = (CamShaker and type(CamShaker.StartShake) == "function") and (select(2, pcall(function()
+		return CamShaker:StartShake(5, 20, 2, Vector3.zero)
+	end))) or nil
 
 	local Repentance = repentanceAsset:Clone()
 	local Crucifix = Repentance:FindFirstChild("Crucifix")
@@ -449,8 +451,10 @@ local function CrucifixEntity(model, char)
 		return true
 	end
 
-	Repentance:PivotTo(CFrame.new(groundHit.Position))
-	Crucifix:PivotTo(char:GetPivot())
+	Repentance:PivotTo(CFrame.new(anchorPos))
+	if char then
+		Crucifix:PivotTo(char:GetPivot())
+	end
 	EntityPart.CFrame = entityPivot
 	Repentance.Parent = Workspace
 	Sound:Play()
@@ -459,13 +463,38 @@ local function CrucifixEntity(model, char)
 		repeat RunService.RenderStepped:Wait() until Sound.TimePosition >= t or not Repentance.Parent
 	end
 
+	local function fadeOut()
+		for _, v in ipairs(Pentagram:GetChildren()) do
+			if v.Name == "BeamFlat" then
+				task.delay(v:GetAttribute("Delay") or 0, function()
+					if v and v.Parent then
+						TweenService:Create(
+							v,
+							TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+							{ Brightness = 0 }
+						):Play()
+					end
+				end)
+			elseif v.Name == "BeamChain" then
+				TweenService:Create(
+					v,
+					TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+					{ Brightness = 0 }
+				):Play()
+			end
+		end
+	end
+
 	local color = Color3.fromRGB(137, 207, 255)
 	pcall(function()
 		for _, v in ipairs(Repentance:QueryDescendants(".GiveMeColor")) do
 			if v:IsA("Light") or v:IsA("BasePart") then
 				v.Color = color
 			elseif v:IsA("ParticleEmitter") or v:IsA("Beam") then
-				v.Color = ColorSequence.new(color, color)
+				v.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, color),
+					ColorSequenceKeypoint.new(1, color),
+				})
 			end
 		end
 	end)
@@ -480,38 +509,42 @@ local function CrucifixEntity(model, char)
 		end
 	end)
 
-	if Pentagram:FindFirstChild("Circle") then
+	local circle = Pentagram:FindFirstChild("Circle")
+	if circle then
 		TweenService:Create(
-			Pentagram.Circle,
+			circle,
 			TweenInfo.new(2, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
-			{ CFrame = Pentagram.Circle.CFrame - Vector3.new(0, 25, 0) }
+			{ CFrame = circle.CFrame - Vector3.new(0, 25, 0) }
 		):Play()
 		task.delay(2, function()
-			if Pentagram.Circle and Pentagram.Circle.Parent then
-				Pentagram.Circle:Destroy()
+			if circle and circle.Parent then
+				circle:Destroy()
 			end
 		end)
 	end
 
-	if Handle:FindFirstChild("BodyPosition") then
-		Handle.BodyPosition.Position = (char:GetPivot() * CFrame.new(1, 4, -6)).Position
+	local bodyPos = Handle:FindFirstChild("BodyPosition")
+	if bodyPos and char then
+		bodyPos.Position = (char:GetPivot() * CFrame.new(1, 4, -6)).Position
 	end
-	if Handle:FindFirstChild("BodyAngularVelocity") then
+
+	local bodyAng = Handle:FindFirstChild("BodyAngularVelocity")
+	if bodyAng then
 		TweenService:Create(
-			Handle.BodyAngularVelocity,
+			bodyAng,
 			TweenInfo.new(4, Enum.EasingStyle.Cubic, Enum.EasingDirection.In),
 			{ AngularVelocity = Vector3.new(0, 40, 0) }
 		):Play()
 	end
 
 	task.delay(3, function()
-		if Handle and Handle:FindFirstChild("Shards") then
-			for _, shard in ipairs(Handle.Shards:GetChildren()) do
+		local shards = Handle:FindFirstChild("Shards")
+		if shards then
+			for _, shard in ipairs(shards:GetChildren()) do
 				shard.CollisionGroup = "NoPlayer"
 				shard.CanCollide = true
-				if shard:FindFirstChild("Weld") then
-					shard.Weld:Destroy()
-				end
+				local weld = shard:FindFirstChild("Weld")
+				if weld then weld:Destroy() end
 				shard.AssemblyAngularVelocity = Vector3.zero
 			end
 		end
@@ -523,12 +556,79 @@ local function CrucifixEntity(model, char)
 		{ CFrame = EntityPart.CFrame + Vector3.new(0, 2, 0) }
 	):Play()
 
+	-- Ritual ánh sáng & fade tia chùm (lấy từ file)
+	task.spawn(function()
+		waitUntil(2.625)
+		if not Repentance.Parent then return end
+
+		local lightBright = Pentagram:FindFirstChild("Base")
+			and Pentagram.Base:FindFirstChild("LightAttach")
+			and Pentagram.Base.LightAttach:FindFirstChild("LightBright")
+		local handleLight = Handle:FindFirstChild("Light")
+
+		if lightBright then
+			TweenService:Create(
+				lightBright,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 5, Range = 40 }
+			):Play()
+		end
+		if handleLight then
+			TweenService:Create(
+				handleLight,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 11.25, Range = 30 }
+			):Play()
+		end
+
+		task.wait(1.5)
+		if not Repentance.Parent then return end
+
+		if lightBright then
+			TweenService:Create(
+				lightBright,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 0, Range = 0 }
+			):Play()
+		end
+		if handleLight then
+			TweenService:Create(
+				handleLight,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 0, Range = 0 }
+			):Play()
+		end
+
+		if handleLight then
+			TweenService:Create(
+				handleLight,
+				TweenInfo.new(1, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 15, Range = 40 }
+			):Play()
+		end
+
+		if TheShake and type(TheShake.StartFadeOut) == "function" then
+			pcall(function() TheShake:StartFadeOut(3) end)
+		end
+		fadeOut()
+
+		if bodyAng then
+			TweenService:Create(
+				bodyAng,
+				TweenInfo.new(3, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out),
+				{ AngularVelocity = Vector3.zero }
+			):Play()
+		end
+	end)
+
 	waitUntil(2.5)
-	TweenService:Create(
-		EntityPart,
-		TweenInfo.new(3, Enum.EasingStyle.Back, Enum.EasingDirection.In),
-		{ CFrame = EntityPart.CFrame - Vector3.new(0, 50, 0) }
-	):Play()
+	if Repentance.Parent then
+		TweenService:Create(
+			EntityPart,
+			TweenInfo.new(3, Enum.EasingStyle.Back, Enum.EasingDirection.In),
+			{ CFrame = EntityPart.CFrame - Vector3.new(0, 50, 0) }
+		):Play()
+	end
 
 	for _, s in ipairs(model:GetDescendants()) do
 		if s:IsA("Sound") and not s:GetAttribute("VolumeIgnore") then
@@ -538,11 +638,24 @@ local function CrucifixEntity(model, char)
 
 	waitUntil(6.75)
 
-	if Handle:FindFirstChild("Glow") then
-		TweenService:Create(Handle.Glow, TweenInfo.new(1), { Size = Handle.Glow.Size * 3, Transparency = 1 }):Play()
+	local glow = Handle:FindFirstChild("Glow")
+	if glow then
+		TweenService:Create(glow, TweenInfo.new(1), { Size = glow.Size * 3, Transparency = 1 }):Play()
 	end
-	if Handle:FindFirstChild("ExplodeParticle") then
-		Handle.ExplodeParticle:Emit(math.random(20, 30))
+	local lightBrightEnd = Pentagram:FindFirstChild("Base")
+		and Pentagram.Base:FindFirstChild("LightAttach")
+		and Pentagram.Base.LightAttach:FindFirstChild("LightBright")
+	local handleLightEnd = Handle:FindFirstChild("Light")
+	if lightBrightEnd then
+		TweenService:Create(lightBrightEnd, TweenInfo.new(1), { Brightness = 0, Range = 0 }):Play()
+	end
+	if handleLightEnd then
+		TweenService:Create(handleLightEnd, TweenInfo.new(1), { Brightness = 0, Range = 0 }):Play()
+	end
+
+	local explode = Handle:FindFirstChild("ExplodeParticle")
+	if explode then
+		explode:Emit(math.random(20, 30))
 	end
 	ShakeCamera(7.5, 7.5, 0.25, 1.5)
 
@@ -553,6 +666,29 @@ local function CrucifixEntity(model, char)
 	end)
 
 	return true
+end
+
+TryCrucifixIfInRange = function(model)
+	if not RIPPER_CONFIG.Crucifixion.Enabled then return false end
+	if isBanished or not model or not model.Parent then return false end
+
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildWhichIsA("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not char or not hum or hum.Health <= 0 or not hrp then return false end
+
+	local origin = model:GetPivot().Position
+	local dist = (hrp.Position - origin).Magnitude
+	local crucRange = RIPPER_CONFIG.Crucifixion.Range or 60
+
+	if dist <= crucRange then
+		local hasCruc, tool = HasEquippedCrucifix(char)
+		if hasCruc and tool then
+			pcall(function() tool:Destroy() end)
+			return CrucifixEntity(model, char)
+		end
+	end
+	return false
 end
 
 -- ========================================================
@@ -617,6 +753,12 @@ local function MoveModelToCFrame(model, targetCF, moveSpeed)
 			return
 		end
 
+		if TryCrucifixIfInRange and TryCrucifixIfInRange(model) then
+			if conn then conn:Disconnect() end
+			done = true
+			return
+		end
+
 		if isPaused or model:GetAttribute("Paused") then
 			return
 		end
@@ -641,7 +783,7 @@ local function MoveModelToCFrame(model, targetCF, moveSpeed)
 end
 
 -- ========================================================
--- PHÁ CỬA / ĐẬP CỬA (RunBla + BẮT NHANH KHI ĐANG PHÁ CỬA)
+-- PHÁ CỬA / ĐẬP CỬA (RunBla + BẮT NHANH KHI ĐANG PHÁ CỬA + ĂN THÁNH GIÁ)
 -- ========================================================
 local function FireClientOpenDoor()
 	local latestRoomModel = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
@@ -712,15 +854,24 @@ local function TweenPivot(model, target, info)
 	val:Destroy()
 end
 
--- Theo dõi liên tục tốc độ cao khi đang phá cửa: ra khỏi tủ là bắt jumpscare liền
+-- Theo dõi liên tục tốc độ cao khi đang phá cửa: ưu tiên Crucifix (60 studs), sau đó mới Jumpscare
 local function StartFastBreakWatcher(model, root)
 	local active = true
 	local watcherConn
 	watcherConn = RunService.Heartbeat:Connect(function()
-		if not active or isJumpscaring or isBanished or not model or not model.Parent then
+		if not active or isBanished or not model or not model.Parent then
 			if watcherConn then watcherConn:Disconnect() end
 			return
 		end
+
+		if TryCrucifixIfInRange and TryCrucifixIfInRange(model) then
+			active = false
+			if watcherConn then watcherConn:Disconnect() end
+			return
+		end
+
+		if isJumpscaring then return end
+
 		if HasClearLineToPlayer(model, BREAK_DETECT_RANGE) and TriggerJumpscareSequence then
 			active = false
 			if watcherConn then watcherConn:Disconnect() end
@@ -736,6 +887,10 @@ end
 
 local function RunBla(model)
 	if not model or not model.Parent or isJumpscaring or isBanished then return end
+
+	if TryCrucifixIfInRange and TryCrucifixIfInRange(model) then
+		return
+	end
 
 	local room = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
 	if not room then return end
@@ -942,6 +1097,12 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 	local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
 	local model = targetModel or entityModel or Workspace:FindFirstChild("RipperBla")
 	if not model then return end
+
+	-- Nếu người chơi cầm thánh giá/cruxy trong phạm vi 60 thì huỷ Jumpscare và ăn thánh giá ngay
+	if TryCrucifixIfInRange and TryCrucifixIfInRange(model) then
+		return
+	end
+
 	local part = targetPart or model:FindFirstChild("Ripe") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
 	if not part then return end
 
@@ -955,11 +1116,21 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 	part.Anchored = true
 	task.wait(0.7)
 
+	if isBanished or (TryCrucifixIfInRange and TryCrucifixIfInRange(model)) then
+		isJumpscaring = false
+		return
+	end
+
 	task.spawn(function()
 		local hum = character:WaitForChild("Humanoid", 5)
 		local hrp = character:WaitForChild("HumanoidRootPart")
 		local camera = Workspace.CurrentCamera
 		if not (model and hum and hrp and part and camera) then return end
+
+		if isBanished or (TryCrucifixIfInRange and TryCrucifixIfInRange(model)) then
+			isJumpscaring = false
+			return
+		end
 
 		local originalWalkSpeed = hum.WalkSpeed
 		local originalJumpPower = hum.JumpPower
@@ -1011,6 +1182,11 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 
 		local lockConnection
 		lockConnection = RunService.RenderStepped:Connect(function(dt)
+			if isBanished then
+				if lockConnection then lockConnection:Disconnect() end
+				camera.CameraType = Enum.CameraType.Custom
+				return
+			end
 			if not part or not part.Parent then
 				if lockConnection then lockConnection:Disconnect() end
 				return
@@ -1025,6 +1201,15 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		end)
 
 		task.wait(0.35)
+		if isBanished then
+			if lockConnection then lockConnection:Disconnect() end
+			camera.CameraType = Enum.CameraType.Custom
+			hum.WalkSpeed = originalWalkSpeed
+			hum.JumpPower = originalJumpPower
+			if controlsModule then pcall(function() controlsModule:Enable() end) end
+			return
+		end
+
 		SetAllParticlesTimeScale(model, 0)
 
 		local Jumpscare = GetGitSound("https://github.com/eoyoustme/back/raw/main/Kill_with_static.mp3", "Kill")
@@ -1099,19 +1284,40 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		end
 		Alpha:Destroy()
 
+		if isBanished then
+			if lockConnection then lockConnection:Disconnect() end
+			camera.CameraType = Enum.CameraType.Custom
+			hum.WalkSpeed = originalWalkSpeed
+			hum.JumpPower = originalJumpPower
+			if controlsModule then pcall(function() controlsModule:Enable() end) end
+			return
+		end
+
 		local sound = Instance.new("Sound")
 		sound.SoundId = "rbxassetid://4988621968"
 		sound.Volume = 7
 		sound.PlaybackSpeed = 0.6
 		sound.Parent = SoundService
 		sound:Play()
+		
+		pcall(function()
+					ReplicatedStorage.GameStats["Player_" .. player.Name].Total.DeathCause.Value = "Ripper"
+				end)
+
+				-- 2. Gửi bảng thông báo chết màu xanh dương chuẩn Guiding Light của Ripper (Cause = "Ripper")
+				local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
+				if remoteFolder and remoteFolder:FindFirstChild("DeathHint") then
+					firesignal(remoteFolder.DeathHint.OnClientEvent, {
+						"You died to Ripper...",
+						"Pay attention when doors slam or rooms shake...",
+						"Stay out of sight and don't let it spot you!"
+					}, "Blue")
+				end
 
 		task.wait()
-		if hum then hum.Health = 0 end
+		if not isBanished and hum then hum.Health = 0 end
 
-		SendDeathHintAndCause()
-
-		if model and model.Parent then
+		if not isBanished and model and model.Parent then
 			model:Destroy()
 		end
 		if lockConnection then
@@ -1128,7 +1334,7 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 			GiveAchievement()
 		end
 	end)
-end
+end		
 
 -- ========================================================
 -- KHỞI CHẠY RIPPER ĐỘC LẬP
@@ -1256,26 +1462,21 @@ local function StartRipperStandalone()
 		end
 	end)
 
-	-- Vòng lặp Crucifix, CameraShake và raycast độc lập
+	-- Vòng lặp Crucifix (60 studs, kể cả khi đang phá cửa), CameraShake và raycast độc lập
 	task.spawn(function()
 		local lastShake = 0
-		while entityModel and entityModel.Parent and not isJumpscaring and not isBanished do
-			if not isPaused then
+		while entityModel and entityModel.Parent and not isBanished do
+			if TryCrucifixIfInRange and TryCrucifixIfInRange(entityModel) then
+				break
+			end
+
+			if not isPaused and not isJumpscaring then
 				local char = LocalPlayer.Character
 				local hum = char and char:FindFirstChildWhichIsA("Humanoid")
 				local hrp = char and char:FindFirstChild("HumanoidRootPart")
 				if char and hum and hrp and hum.Health > 0 then
 					local origin = entityModel:GetPivot().Position
 					local dist = (hrp.Position - origin).Magnitude
-
-					if RIPPER_CONFIG.Crucifixion.Enabled and dist <= RIPPER_CONFIG.Crucifixion.Range then
-						local hasCruc, tool = HasEquippedCrucifix(char)
-						if hasCruc and tool and HasClearLineToPlayer(entityModel, RIPPER_CONFIG.Crucifixion.Range) then
-							tool:Destroy()
-							CrucifixEntity(entityModel, char)
-							break
-						end
-					end
 
 					if RIPPER_CONFIG.CameraShake.Enabled and dist <= RIPPER_CONFIG.CameraShake.Range and tick() - lastShake >= (RIPPER_CONFIG.CameraShake.Values[3] or 0.1) then
 						lastShake = tick()
@@ -1294,7 +1495,12 @@ local function StartRipperStandalone()
 					end
 				end
 			end
-			task.wait(RAYCAST_INTERVAL)
+
+			if RAYCAST_INTERVAL > 0 then
+				task.wait(RAYCAST_INTERVAL)
+			else
+				RunService.Heartbeat:Wait()
+			end
 		end
 	end)
 
