@@ -1,5 +1,5 @@
 -- ========================================================
---   RIPPER BLA SCRIPT (CLIENTOPEN + RED LIGHT 3S RESET)
+--   RIPPER BLA STANDALONE (FAST RAYCAST DURING BREAK + NO DAMAGE CONFIG)
 -- ========================================================
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -7,40 +7,308 @@ local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local SoundService = game:GetService("SoundService")
+local CollectionService = game:GetService("CollectionService")
 
 local LocalPlayer = Players.LocalPlayer
 local CurrentRooms = Workspace:WaitForChild("CurrentRooms")
 local LatestRoom = ReplicatedStorage:WaitForChild("GameData"):WaitForChild("LatestRoom")
+local RemotesFolder = ReplicatedStorage:WaitForChild("RemotesFolder")
+local GameStats = ReplicatedStorage:WaitForChild("GameStats")
 
-local speed
-if getgenv().FasterTrouble then
-	speed = 250
-else
-	speed = 200
-end
-
+local SPAWNER_ROOT = "https://github.com/RegularVynixu/DOORS-Entity-Spawner-V2/raw/main"
+local ENTITY_ASSET_URL = "https://github.com/eoyoustme/Hardcore/blob/main/RipperMoving.rbxm?raw=true"
 local RED_COLOR = Color3.fromRGB(255, 25, 25)
+local BASE_SPEED = getgenv().FasterTrouble and 162.5 or 130
+
+local DETECT_RANGE = 50
+local BREAK_DETECT_RANGE = 55
+local RAYCAST_INTERVAL = 0
+local BREAK_RAYCAST_INTERVAL = 0
+
+-- Bảng setting (đã xoá Damage vì raycast chạy độc lập)
+local RIPPER_CONFIG = {
+	Lights = {
+		Flicker = { Enabled = false, Duration = 1 },
+		Shatter = false,
+	},
+	Earthquake = {
+		Enabled = true,
+	},
+	CameraShake = {
+		Enabled = true,
+		Range = 100,
+		Values = { 10, 27, 0.1, 0.4 },
+	},
+	Crucifixion = {
+		Type = "Guiding",
+		Enabled = true,
+		Range = 51,
+		Resist = false,
+		Break = true,
+	},
+	Death = {
+		Type = "Guiding",
+		Hints = { "Death", "Hints", "Go", "Here" },
+		Cause = "Ripper",
+	},
+}
 
 if getgenv().RipperAchievementEarned == nil then
 	getgenv().RipperAchievementEarned = false
 end
 
--- Hàm tải âm thanh từ GitHub
-local function GetGitSound(GithubSnd, SoundName)
-	local filePath = SoundName .. ".mp3"
-	if not isfile(filePath) then
-		pcall(function()
-			writefile(filePath, game:HttpGet(GithubSnd))
-		end)
+local isRunning = false
+local isPaused = false
+local isBanished = false
+local isJumpscaring = false
+local blaTriggered = false
+local entityModel = nil
+local TriggerJumpscareSequence = nil
+
+-- ========================================================
+-- TIỆN ÍCH FILE, ASSET & ÂM THANH
+-- ========================================================
+local function GetCustomAssetSafe(fileName)
+	local getter = getcustomasset or getsynasset
+	if type(getter) == "function" then
+		local ok, res = pcall(getter, fileName)
+		if ok and res then
+			return res
+		end
 	end
+	return nil
+end
+
+local function DownloadFileSafe(url, fileName)
+	if type(isfile) == "function" and isfile(fileName) then
+		return true
+	end
+	if type(writefile) == "function" then
+		local ok, body = pcall(function()
+			return game:HttpGet(url)
+		end)
+		if ok and type(body) == "string" and #body > 0 then
+			local wOk = pcall(writefile, fileName, body)
+			if wOk then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function LoadInstanceFromUrl(url, fileName)
+	if DownloadFileSafe(url, fileName) then
+		local assetId = GetCustomAssetSafe(fileName)
+		if assetId and type(game.GetObjects) == "function" then
+			local ok, objs = pcall(function()
+				return game:GetObjects(assetId)
+			end)
+			if ok and type(objs) == "table" and #objs > 0 then
+				return objs[1]
+			end
+		end
+	end
+	return nil
+end
+
+local function LoadModelFromUrl(url, fileName)
+	if DownloadFileSafe(url, fileName) then
+		local assetId = GetCustomAssetSafe(fileName)
+		if assetId and type(game.GetObjects) == "function" then
+			local ok, objs = pcall(function()
+				return game:GetObjects(assetId)
+			end)
+			if ok and type(objs) == "table" and #objs > 0 then
+				for _, obj in ipairs(objs) do
+					if obj:IsA("Model") then
+						return obj
+					end
+				end
+				if objs[1]:IsA("BasePart") then
+					local wrapper = Instance.new("Model")
+					wrapper.Name = "RipperBla"
+					objs[1].Parent = wrapper
+					wrapper.PrimaryPart = objs[1]
+					return wrapper
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function GetGitSound(url, soundName)
+	local filePath = soundName .. ".mp3"
 	local sound = Instance.new("Sound")
-	pcall(function()
-		sound.SoundId = (getcustomasset or getsynasset)(filePath)
-	end)
+	if DownloadFileSafe(url, filePath) then
+		local assetId = GetCustomAssetSafe(filePath)
+		if assetId then
+			sound.SoundId = assetId
+			return sound
+		end
+	end
+	sound.SoundId = url
 	return sound
 end
 
--- Hàm đổi phòng sang đỏ trong 3 giây rồi tự trả lại màu gốc
+local function ShakeCamera(intensity, damping, fadeIn, fadeOut)
+	pcall(function()
+		local cam = Workspace.CurrentCamera
+		local mainGameMod = LocalPlayer:FindFirstChild("PlayerGui")
+			and LocalPlayer.PlayerGui:FindFirstChild("MainUI")
+			and LocalPlayer.PlayerGui.MainUI:FindFirstChild("Initiator")
+			and LocalPlayer.PlayerGui.MainUI.Initiator:FindFirstChild("Main_Game")
+
+		if mainGameMod and mainGameMod:IsA("ModuleScript") then
+			local mg = require(mainGameMod)
+			if mg and mg.camShaker and type(mg.camShaker.ShakeOnce) == "function" then
+				mg.camShaker:ShakeOnce(intensity, damping, fadeIn, fadeOut)
+				return
+			end
+		end
+
+		local shakerMod = ReplicatedStorage:FindFirstChild("CameraShaker", true)
+		if shakerMod and shakerMod:IsA("ModuleScript") and cam then
+			local CameraShaker = require(shakerMod)
+			local s = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(cf)
+				cam.CFrame = cam.CFrame * cf
+			end)
+			s:Start()
+			s:ShakeOnce(intensity, damping, fadeIn, fadeOut)
+		end
+	end)
+end
+
+-- Hàm bắn raycast kiểm tra người chơi không núp và không bị che khuất
+local function HasClearLineToPlayer(model, range)
+	if isJumpscaring or isBanished or not model or not model.Parent then
+		return false
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildWhichIsA("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not char or not hum or hum.Health <= 0 or not hrp then
+		return false
+	end
+	if char:GetAttribute("Hiding") then
+		return false
+	end
+
+	local origin = model:GetPivot().Position
+	local toPlayer = hrp.Position - origin
+	if toPlayer.Magnitude > range then
+		return false
+	end
+
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.FilterDescendantsInstances = { model, char, CollectionService:GetTagged("HidingSpot") }
+	rayParams.IgnoreWater = true
+
+	local hit = Workspace:Raycast(origin, toPlayer, rayParams)
+	return hit == nil
+end
+
+-- ========================================================
+-- ACHIEVEMENT, DEATH HINT & EARTHQUAKE
+-- ========================================================
+local function GiveAchievement()
+	if getgenv().RipperAchievementEarned then
+		return
+	end
+	getgenv().RipperAchievementEarned = true
+
+	task.spawn(function()
+		local ok, achievementGiver = pcall(function()
+			return loadstring(game:HttpGet(
+				"https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Custom%20Achievements/Source.lua"
+			))()
+		end)
+		if ok and type(achievementGiver) == "function" then
+			pcall(function()
+				achievementGiver({
+					Title = "Torn Apart",
+					Desc = "Don't Leave Stand still..",
+					Reason = "Encounter and survive Ripper.",
+					Image = "rbxassetid://12231244908",
+				})
+			end)
+		end
+	end)
+end
+
+local function SendDeathHintAndCause()
+	pcall(function()
+		GameStats["Player_" .. LocalPlayer.Name].Total.DeathCause.Value = RIPPER_CONFIG.Death.Cause
+	end)
+
+	task.spawn(function()
+		if #RIPPER_CONFIG.Death.Hints <= 0 then return end
+		local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+		local deathGui = playerGui and playerGui:FindFirstChild("MainUI") and playerGui.MainUI:FindFirstChild("Death")
+		if deathGui then
+			deathGui:GetPropertyChangedSignal("Visible"):Wait()
+		end
+
+		local deathHintRemote = RemotesFolder:FindFirstChild("DeathHint")
+		if deathHintRemote and type(firesignal) == "function" then
+			pcall(function()
+				firesignal(deathHintRemote.OnClientEvent, RIPPER_CONFIG.Death.Hints, RIPPER_CONFIG.Death.Type)
+			end)
+		end
+	end)
+end
+
+local earthquakeAsset = nil
+local function TriggerEarthquake()
+	if not RIPPER_CONFIG.Earthquake.Enabled then return end
+	task.spawn(function()
+		if not earthquakeAsset then
+			earthquakeAsset = LoadInstanceFromUrl(SPAWNER_ROOT .. "/Assets/Earthquake.rbxm", "Spawner_Earthquake.rbxm")
+			if earthquakeAsset then
+				earthquakeAsset.Parent = SoundService
+			end
+		end
+
+		ShakeCamera(4, 12, 1, 5)
+		task.delay(0.5, function()
+			ShakeCamera(10, 2, 3, 3)
+		end)
+
+		if earthquakeAsset and earthquakeAsset:FindFirstChild("SoundEarthquake") then
+			pcall(function()
+				earthquakeAsset.SoundEarthquake:Play()
+			end)
+		end
+
+		local ceilingParts = CollectionService:GetTagged("PartCeiling")
+		local spawnedEmitters = {}
+		local particleFolder = earthquakeAsset and earthquakeAsset:FindFirstChild("Particles")
+
+		if particleFolder then
+			for _, part in ipairs(ceilingParts) do
+				local count = math.clamp(part.Size.Magnitude * 0.7, 0, 150) / 10
+				for _, template in ipairs(particleFolder:GetChildren()) do
+					local emitter = template:Clone()
+					emitter.Parent = part
+					emitter:Emit(count)
+					emitter.Enabled = true
+					table.insert(spawnedEmitters, emitter)
+				end
+			end
+		end
+
+		task.wait(4)
+		for _, emitter in ipairs(spawnedEmitters) do
+			if emitter and emitter.Parent then
+				emitter.Enabled = false
+				game:GetService("Debris"):AddItem(emitter, 3)
+			end
+		end
+	end)
+end
+
 local function FlashRoomRed(targetRoom, holdSeconds, fadeSeconds)
 	if not targetRoom or not targetRoom.Parent then return end
 
@@ -101,53 +369,12 @@ local function FlashRoomRed(targetRoom, holdSeconds, fadeSeconds)
 	end)
 end
 
--- Hàm mở cửa qua ClientOpen:FireServer()
-local function FireClientOpenDoor()
-	local latestRoom = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
-	if latestRoom and latestRoom:FindFirstChild("Door") and latestRoom.Door:FindFirstChild("ClientOpen") then
-		pcall(function()
-			latestRoom.Door.ClientOpen:FireServer()
-		end)
-	end
-end
-
 -- ========================================================
--- ACHIEVEMENT (CHỈ LẤY 1 LẦN DÙNG GETGENV)
+-- CRUCIFIXION
 -- ========================================================
-local function GiveAchievement()
-	if getgenv().RipperAchievementEarned then
-		return
-	end
-	getgenv().RipperAchievementEarned = true
-
-	task.spawn(function()
-		local ok, achievementGiver = pcall(function()
-			return loadstring(game:HttpGet(
-				"https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Custom%20Achievements/Source.lua"
-			))()
-		end)
-
-		if not ok or not achievementGiver then
-			warn("[RIPPER] Achievement loader failed")
-			return
-		end
-
-		pcall(function()
-			achievementGiver({
-				Title = "Torn Apart",
-				Desc = "Don't Leave Stand still..",
-				Reason = "Encounter and survive Ripper.",
-				Image = "rbxassetid://12231244908",
-			})
-		end)
-	end)
-end
-
--- Hiện mặt Jumpscare của thực thể khi ăn thánh giá
-local function ShowCrucifixFace(entityModel)
-	local model = entityModel or Workspace:FindFirstChild("RipperBla")
+local repentanceAsset = nil
+local function ShowCrucifixFace(model)
 	if not model then return end
-
 	for _, emitter in ipairs(model:GetDescendants()) do
 		if emitter:IsA("ParticleEmitter") and emitter.Name == "Face1" then
 			emitter.Texture = "rbxassetid://12737595583"
@@ -161,7 +388,6 @@ local function ShowCrucifixFace(entityModel)
 				"https://github.com/Ic1000/Misc/raw/refs/heads/main/Ripper%20Repent%20SFX.mp3",
 				"Ripper_Repent_SFX"
 			)
-
 			if repent then
 				repent.Volume = 7
 				repent.Parent = SoundService
@@ -176,15 +402,258 @@ local function ShowCrucifixFace(entityModel)
 	end
 end
 
+local function HasEquippedCrucifix(char)
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if tool and (tool.Name == "Crucifix" or tool:HasTag("Crucifix")) then
+		return true, tool
+	end
+	return false, nil
+end
+
+local function CrucifixEntity(model, char)
+	if not model or not model.Parent or isBanished or isJumpscaring then return false end
+
+	if not repentanceAsset then
+		repentanceAsset = LoadInstanceFromUrl(SPAWNER_ROOT .. "/Assets/Repentance.rbxm", "Spawner_Repentance.rbxm")
+	end
+	if not repentanceAsset then
+		return false
+	end
+
+	local entityPivot = model:GetPivot()
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char, model }
+
+	local groundHit = Workspace:Raycast(entityPivot.Position, Vector3.new(0, -1000, 0), params)
+	if not groundHit then
+		return false
+	end
+
+	isBanished = true
+	isPaused = true
+	model:SetAttribute("BeingBanished", true)
+	model:SetAttribute("Paused", true)
+	ShowCrucifixFace(model)
+
+	local Repentance = repentanceAsset:Clone()
+	local Crucifix = Repentance:FindFirstChild("Crucifix")
+	local Handle = Crucifix and Crucifix:FindFirstChild("Handle")
+	local Pentagram = Repentance:FindFirstChild("Pentagram")
+	local EntityPart = Repentance:FindFirstChild("Entity")
+	local Sound = Handle and Handle:FindFirstChild("Sound")
+
+	if not (Crucifix and Handle and Pentagram and EntityPart and Sound) then
+		Repentance:Destroy()
+		model:Destroy()
+		return true
+	end
+
+	Repentance:PivotTo(CFrame.new(groundHit.Position))
+	Crucifix:PivotTo(char:GetPivot())
+	EntityPart.CFrame = entityPivot
+	Repentance.Parent = Workspace
+	Sound:Play()
+
+	local function waitUntil(t)
+		repeat RunService.RenderStepped:Wait() until Sound.TimePosition >= t or not Repentance.Parent
+	end
+
+	local color = Color3.fromRGB(137, 207, 255)
+	pcall(function()
+		for _, v in ipairs(Repentance:QueryDescendants(".GiveMeColor")) do
+			if v:IsA("Light") or v:IsA("BasePart") then
+				v.Color = color
+			elseif v:IsA("ParticleEmitter") or v:IsA("Beam") then
+				v.Color = ColorSequence.new(color, color)
+			end
+		end
+	end)
+
+	task.spawn(function()
+		while EntityPart.Parent and model.Parent do
+			model:PivotTo(EntityPart.CFrame)
+			RunService.RenderStepped:Wait()
+		end
+		if model and model.Parent then
+			model:Destroy()
+		end
+	end)
+
+	if Pentagram:FindFirstChild("Circle") then
+		TweenService:Create(
+			Pentagram.Circle,
+			TweenInfo.new(2, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
+			{ CFrame = Pentagram.Circle.CFrame - Vector3.new(0, 25, 0) }
+		):Play()
+		task.delay(2, function()
+			if Pentagram.Circle and Pentagram.Circle.Parent then
+				Pentagram.Circle:Destroy()
+			end
+		end)
+	end
+
+	if Handle:FindFirstChild("BodyPosition") then
+		Handle.BodyPosition.Position = (char:GetPivot() * CFrame.new(1, 4, -6)).Position
+	end
+	if Handle:FindFirstChild("BodyAngularVelocity") then
+		TweenService:Create(
+			Handle.BodyAngularVelocity,
+			TweenInfo.new(4, Enum.EasingStyle.Cubic, Enum.EasingDirection.In),
+			{ AngularVelocity = Vector3.new(0, 40, 0) }
+		):Play()
+	end
+
+	task.delay(3, function()
+		if Handle and Handle:FindFirstChild("Shards") then
+			for _, shard in ipairs(Handle.Shards:GetChildren()) do
+				shard.CollisionGroup = "NoPlayer"
+				shard.CanCollide = true
+				if shard:FindFirstChild("Weld") then
+					shard.Weld:Destroy()
+				end
+				shard.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+	end)
+
+	TweenService:Create(
+		EntityPart,
+		TweenInfo.new(3, Enum.EasingStyle.Elastic, Enum.EasingDirection.In),
+		{ CFrame = EntityPart.CFrame + Vector3.new(0, 2, 0) }
+	):Play()
+
+	waitUntil(2.5)
+	TweenService:Create(
+		EntityPart,
+		TweenInfo.new(3, Enum.EasingStyle.Back, Enum.EasingDirection.In),
+		{ CFrame = EntityPart.CFrame - Vector3.new(0, 50, 0) }
+	):Play()
+
+	for _, s in ipairs(model:GetDescendants()) do
+		if s:IsA("Sound") and not s:GetAttribute("VolumeIgnore") then
+			TweenService:Create(s, TweenInfo.new(3, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Volume = 0 }):Play()
+		end
+	end
+
+	waitUntil(6.75)
+
+	if Handle:FindFirstChild("Glow") then
+		TweenService:Create(Handle.Glow, TweenInfo.new(1), { Size = Handle.Glow.Size * 3, Transparency = 1 }):Play()
+	end
+	if Handle:FindFirstChild("ExplodeParticle") then
+		Handle.ExplodeParticle:Emit(math.random(20, 30))
+	end
+	ShakeCamera(7.5, 7.5, 0.25, 1.5)
+
+	task.delay(5, function()
+		if Repentance and Repentance.Parent then
+			Repentance:Destroy()
+		end
+	end)
+
+	return true
+end
+
 -- ========================================================
--- CƠ CHẾ PHÁ & MỞ CỬA (RunBla + ClientOpen + FadeDestroy)
+-- HỆ THỐNG LẤY NODE & DI CHUYỂN ĐỘC LẬP
 -- ========================================================
-local isJumpscaring = false
-local blaTriggered = false
-local TriggerJumpscareSequence = nil
+local function GetSortedRooms()
+	local rooms = CurrentRooms:GetChildren()
+	table.sort(rooms, function(a, b)
+		return (tonumber(a.Name) or 0) < (tonumber(b.Name) or 0)
+	end)
+	return rooms
+end
+
+local function GetNodesFromRoom(room)
+	local nodes = {}
+	if not room or not room.Parent then return nodes end
+
+	local entrance = room:FindFirstChild("RoomEntrance") or room:WaitForChild("RoomEntrance", 2)
+	if entrance and entrance:IsA("BasePart") then
+		table.insert(nodes, entrance)
+	end
+
+	local nodesFolder = room:FindFirstChild("PathfindNodes") or room:FindFirstChild("Nodes")
+	if nodesFolder then
+		local folderChildren = nodesFolder:GetChildren()
+		table.sort(folderChildren, function(a, b)
+			return (tonumber(a.Name) or 0) < (tonumber(b.Name) or 0)
+		end)
+		for _, n in ipairs(folderChildren) do
+			if n:IsA("BasePart") then
+				table.insert(nodes, n)
+			end
+		end
+	end
+
+	local exitPart = room:FindFirstChild("RoomExit") or room:WaitForChild("RoomExit", 2)
+	if exitPart and exitPart:IsA("BasePart") then
+		table.insert(nodes, exitPart)
+	end
+
+	return nodes
+end
+
+local function CollectAllPathNodes()
+	local allNodes = {}
+	for _, room in ipairs(GetSortedRooms()) do
+		for _, node in ipairs(GetNodesFromRoom(room)) do
+			table.insert(allNodes, node)
+		end
+	end
+	return allNodes
+end
+
+local function MoveModelToCFrame(model, targetCF, moveSpeed)
+	if not model or not model.Parent then return end
+	local done = false
+	local conn
+	conn = RunService.Stepped:Connect(function(_, dt)
+		if not model or not model.Parent or isJumpscaring or isBanished then
+			if conn then conn:Disconnect() end
+			done = true
+			return
+		end
+
+		if isPaused or model:GetAttribute("Paused") then
+			return
+		end
+
+		local currentCF = model:GetPivot()
+		local delta = targetCF.Position - currentCF.Position
+		local dist = delta.Magnitude
+
+		if dist > 0.05 then
+			local stepDist = math.min(dt * moveSpeed, dist)
+			model:PivotTo(currentCF + delta.Unit * stepDist)
+		else
+			model:PivotTo(targetCF)
+			if conn then conn:Disconnect() end
+			done = true
+		end
+	end)
+
+	repeat
+		RunService.Stepped:Wait()
+	until done or not model or not model.Parent or isJumpscaring or isBanished
+end
+
+-- ========================================================
+-- PHÁ CỬA / ĐẬP CỬA (RunBla + BẮT NHANH KHI ĐANG PHÁ CỬA)
+-- ========================================================
+local function FireClientOpenDoor()
+	local latestRoomModel = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
+	if latestRoomModel and latestRoomModel:FindFirstChild("Door") and latestRoomModel.Door:FindFirstChild("ClientOpen") then
+		pcall(function()
+			latestRoomModel.Door.ClientOpen:FireServer()
+		end)
+	end
+end
 
 local function FadeDestroy(model)
-	if not model or not model.Parent or isJumpscaring then return end
+	if not model or not model.Parent or isJumpscaring or isBanished then return end
 	local info = TweenInfo.new(3, Enum.EasingStyle.Linear)
 
 	for _, v in ipairs(model:GetDescendants()) do
@@ -218,20 +687,19 @@ local function FadeDestroy(model)
 	end
 
 	task.delay(3, function()
-		if model and model.Parent and not isJumpscaring then
+		if model and model.Parent and not isJumpscaring and not isBanished then
 			model:Destroy()
 		end
 	end)
 end
 
 local function TweenPivot(model, target, info)
-	if not model or not model.Parent or isJumpscaring then return end
-
+	if not model or not model.Parent or isJumpscaring or isBanished then return end
 	local val = Instance.new("CFrameValue")
 	val.Value = model:GetPivot()
 
 	local conn = val:GetPropertyChangedSignal("Value"):Connect(function()
-		if model.Parent and not isJumpscaring then
+		if model.Parent and not isJumpscaring and not isBanished then
 			model:PivotTo(val.Value)
 		end
 	end)
@@ -244,34 +712,30 @@ local function TweenPivot(model, target, info)
 	val:Destroy()
 end
 
-local function ShouldTriggerDuringBreak(model)
-	if isJumpscaring or not model or not model.Parent then return false end
-	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildWhichIsA("Humanoid")
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not char or not hum or hum.Health <= 0 or not hrp then return false end
-	if char:GetAttribute("Hiding") then return false end
+-- Theo dõi liên tục tốc độ cao khi đang phá cửa: ra khỏi tủ là bắt jumpscare liền
+local function StartFastBreakWatcher(model, root)
+	local active = true
+	local watcherConn
+	watcherConn = RunService.Heartbeat:Connect(function()
+		if not active or isJumpscaring or isBanished or not model or not model.Parent then
+			if watcherConn then watcherConn:Disconnect() end
+			return
+		end
+		if HasClearLineToPlayer(model, BREAK_DETECT_RANGE) and TriggerJumpscareSequence then
+			active = false
+			if watcherConn then watcherConn:Disconnect() end
+			TriggerJumpscareSequence(model, root)
+		end
+	end)
 
-	local origin = model:GetPivot().Position
-	local toPlayer = hrp.Position - origin
-	if toPlayer.Magnitude > 50 then return false end
-
-	local rayParams = RaycastParams.new()
-	rayParams.FilterType = Enum.RaycastFilterType.Exclude
-	rayParams.FilterDescendantsInstances = { model, char }
-	rayParams.IgnoreWater = true
-
-	local hit = Workspace:Raycast(origin, toPlayer, rayParams)
-	if hit then
-		return false -- Bị tường/vật cản che khuất -> không giết xuyên tường
+	return function()
+		active = false
+		if watcherConn then watcherConn:Disconnect() end
 	end
-
-	return true
 end
 
-local function RunBla(entityObj)
-	local model = entityObj and entityObj.Model
-	if not model or not model.Parent or isJumpscaring then return end
+local function RunBla(model)
+	if not model or not model.Parent or isJumpscaring or isBanished then return end
 
 	local room = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
 	if not room then return end
@@ -284,16 +748,18 @@ local function RunBla(entityObj)
 	local doorModel = room:FindFirstChild("Door")
 	if not root or not doorModel then return end
 
-	local chance = 2
+	local stopBreakWatcher = StartFastBreakWatcher(model, root)
+
+	local hasKey = false
 	for _, v in ipairs(room:GetDescendants()) do
 		if v:IsA("BasePart") and v.Name == "KeyHitbox" then
-			chance = 1
+			hasKey = true
 			break
 		end
 	end
 
-	-- Nhánh 1: Phòng có chìa khóa -> đập cửa rồi biến mất (vẫn cho phép jumpscare nếu chạm)
-	if chance == 1 then
+	-- Nhánh 1: Phòng có chìa khóa -> đập cửa rồi tan biến
+	if hasKey then
 		local snd = GetGitSound(
 			"https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/XRecorder_Edited_20261012_01.mp3?raw=true",
 			"hvjdjjjc"
@@ -306,31 +772,17 @@ local function RunBla(entityObj)
 		snd.Parent = root
 		snd:Play()
 
-		pcall(function()
-			local CameraShaker = require(ReplicatedStorage.CameraShaker)
-			local camera = Workspace.CurrentCamera
-			local s = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(cf)
-				camera.CFrame = camera.CFrame * cf
-			end)
-			s:Start()
-			s:ShakeOnce(15, 11.5, 0.1, 2, 15, 0.5)
-		end)
+		ShakeCamera(15, 11.5, 0.1, 2)
 
 		local elapsed = 0
 		local waitLimit = (snd.TimeLength > 0) and snd.TimeLength or 1.5
-		while elapsed < waitLimit and not isJumpscaring do
-			if ShouldTriggerDuringBreak(model) and TriggerJumpscareSequence then
-				TriggerJumpscareSequence(model, root)
-				return
-			end
-			elapsed += task.wait(0.05)
+		while elapsed < waitLimit and not isJumpscaring and not isBanished do
+			elapsed += task.wait(BREAK_RAYCAST_INTERVAL)
 		end
 
-		if isJumpscaring then return end
-
-		if entityObj:IsAlive() then
-			entityObj:Pause()
-		end
+		stopBreakWatcher()
+		if isJumpscaring or isBanished then return end
+		isPaused = true
 		FadeDestroy(model)
 
 		local char = LocalPlayer.Character
@@ -341,7 +793,7 @@ local function RunBla(entityObj)
 		return
 	end
 
-	-- Nhánh 2: Phòng thường -> lấy đà húc tung cửa + ClientOpen:FireServer()
+	-- Nhánh 2: Phòng thường -> lấy đà húc cửa + ClientOpen:FireServer()
 	local snd = GetGitSound(
 		"https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/XRecorder_Edited_20260810_01.mp3?raw=true",
 		"jjcjfjjc"
@@ -361,59 +813,51 @@ local function RunBla(entityObj)
 			break
 		end
 	end
-	if not door then return end
-
-	if ShouldTriggerDuringBreak(model) and TriggerJumpscareSequence then
-		TriggerJumpscareSequence(model, root)
+	if not door then
+		stopBreakWatcher()
 		return
 	end
 
 	local original = model:GetPivot()
 	local target = original + door.CFrame.LookVector * -20
 	TweenPivot(model, target, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out))
-	if isJumpscaring then return end
-
-	if ShouldTriggerDuringBreak(model) and TriggerJumpscareSequence then
-		TriggerJumpscareSequence(model, root)
+	if isJumpscaring or isBanished then
+		stopBreakWatcher()
 		return
 	end
 
-	task.wait(1.5)
-	if isJumpscaring then return end
-
-	if ShouldTriggerDuringBreak(model) and TriggerJumpscareSequence then
-		TriggerJumpscareSequence(model, root)
+	local tHold = 0
+	while tHold < 1.5 and not isJumpscaring and not isBanished do
+		tHold += task.wait(BREAK_RAYCAST_INTERVAL)
+	end
+	if isJumpscaring or isBanished then
+		stopBreakWatcher()
 		return
 	end
 
 	local target2 = original + door.CFrame.LookVector * -25
 	TweenPivot(model, target2, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out))
-	if isJumpscaring then return end
+	if isJumpscaring or isBanished then
+		stopBreakWatcher()
+		return
+	end
 
 	task.spawn(function()
-		if model.Parent and not isJumpscaring then
+		if model.Parent and not isJumpscaring and not isBanished then
 			TweenPivot(model, original, TweenInfo.new(0.65, Enum.EasingStyle.Quad, Enum.EasingDirection.In))
 		end
 	end)
 
-	task.wait(0.6)
-	if not model.Parent or isJumpscaring then return end
-
-	if ShouldTriggerDuringBreak(model) and TriggerJumpscareSequence then
-		TriggerJumpscareSequence(model, root)
+	local tBack = 0
+	while tBack < 0.6 and not isJumpscaring and not isBanished do
+		tBack += task.wait(BREAK_RAYCAST_INTERVAL)
+	end
+	if not model.Parent or isJumpscaring or isBanished then
+		stopBreakWatcher()
 		return
 	end
 
-	pcall(function()
-		local CameraShaker = require(ReplicatedStorage.CameraShaker)
-		local camera = Workspace.CurrentCamera
-		local s = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(cf)
-			camera.CFrame = camera.CFrame * cf
-		end)
-		s:Start()
-		s:ShakeOnce(15, 11.5, 0.1, 2, 15, 0.5)
-	end)
-
+	ShakeCamera(15, 11.5, 0.1, 2)
 	FireClientOpenDoor()
 
 	local doorSound = root:FindFirstChild("DoorOpen1")
@@ -473,19 +917,13 @@ local function RunBla(entityObj)
 
 	local elapsed2 = 0
 	local waitLimit2 = (snd.TimeLength > 0) and snd.TimeLength or 2
-	while elapsed2 < waitLimit2 and not isJumpscaring do
-		if ShouldTriggerDuringBreak(model) and TriggerJumpscareSequence then
-			TriggerJumpscareSequence(model, root)
-			return
-		end
-		elapsed2 += task.wait(0.05)
+	while elapsed2 < waitLimit2 and not isJumpscaring and not isBanished do
+		elapsed2 += task.wait(BREAK_RAYCAST_INTERVAL)
 	end
 
-	if isJumpscaring then return end
-
-	if entityObj:IsAlive() then
-		entityObj:Pause()
-	end
+	stopBreakWatcher()
+	if isJumpscaring or isBanished then return end
+	isPaused = true
 	FadeDestroy(model)
 
 	local char = LocalPlayer.Character
@@ -496,147 +934,15 @@ local function RunBla(entityObj)
 end
 
 -- ========================================================
--- LOAD OGHUNGERNEWSPAWNER & TẠO ENTITY
+-- JUMPSCARE RIPPER
 -- ========================================================
-getgenv().OgHungerNewSpawner = nil
-local success, Spawner = pcall(function()
-	return loadstring(game:HttpGet("https://raw.githubusercontent.com/Ic1000/Misc/refs/heads/main/Oghungerspawner"))()
-end)
-
-if not success or not Spawner then
-	warn("[RIPPER] Không tải được OgHungerNewSpawner")
-	return
-end
-
-local entity = Spawner:Create({
-	Entity = {
-		Name = "RipperBla",
-		Asset = "https://github.com/eoyoustme/Hardcore/blob/main/RipperMoving.rbxm?raw=true",
-		HeightOffset = 0,
-	},
-	Lights = {
-		Flicker = {
-			Enabled = false,
-			Duration = 1,
-		},
-		Shatter = false,
-		Repair = false,
-	},
-	Earthquake = {
-		Enabled = true,
-	},
-	Spawned = {
-		ChangeColorWhenSpawn = false,
-		Rainbow = false,
-		Color = Color3.fromRGB(0, 85, 255),
-	},
-	CameraShake = {
-		Enabled = true,
-		Range = 100,
-		Values = { 10, 27, 0.1, 0.4 },
-	},
-	Movement = {
-		Speed = speed,
-		SpeedFast = 470,
-		MoveFastNotEnter = false,
-		IsMoveWhenWHere = false,
-		Delay = 4,
-		Reversed = false,
-		EndWhenEnterLatestRoom = false,
-		EndDelay = 0,
-		ReboundMoving = false,
-		TweenSecond = 1.5,
-		ReboundMoveStyle = false,
-		ReboundStyleTimes = 5,
-		ReboundStyleSound = "rbxassetid://9114221327",
-		ReboundStyleVolume = 5,
-		ReboundStyleDelay = 2,
-		IsMoveBackWardAndMore = false,
-		FasterAndFaster = false,
-		ChasePlayerWhenSee = false,
-		SpeedWhenChase = 35,
-		GlitchMove = false,
-		GlitchMoveSoundId = "rbxassetid://0",
-		Fakeout = {
-			Enabled = false,
-			RandomFakeout = false,
-			EndSound = "rbxassetid://0",
-			EndDelay = 2,
-			SpeedMultiplier = 1,
-		},
-	},
-	Jumpscare = {
-		Enabled = false,
-		Image1 = "rbxassetid://11253398403",
-		Image2 = "rbxassetid://12293509957",
-		Sound1 = "rbxassetid://0",
-		Sound2 = "rbxassetid://109582246349306",
-		Tease = {
-			[1] = true,
-			Min = 1,
-			Max = 1,
-		},
-		Flashing = {
-			[1] = true,
-			[2] = Color3.fromRGB(255, 255, 255),
-		},
-		Shake = true,
-	},
-	Rebounding = {
-		Enabled = false,
-		Type = "Ambush",
-		Min = 1,
-		Max = 1,
-		Delay = 2,
-	},
-	Damage = {
-		Enabled = true,
-		KillOnMove = false,
-		Range = 50,
-		Amount = 0.001,
-		Cooldown = 1,
-		IgnoreHiding = false,
-		JumpscareRipper = {
-			Enabled = false,
-			TargetPartName = "Ripe",
-			AttachmentName = "ripe",
-			ParticleName = "ParticleEmitter",
-			ParticleTexture = "rbxassetid://12737595583",
-			SoundUrl = "https://github.com/eoyoustme/back/raw/main/Kill_with_static.mp3",
-			SlamSoundId = "https://github.com/Ic1000/Misc/raw/refs/heads/main/RipperJumpscareSlam.mp3",
-			EndSoundId = "rbxassetid://4988621968",
-			Images = {
-				"rbxassetid://8482795900",
-				"rbxassetid://236542974",
-				"rbxassetid://184251462",
-				"rbxassetid://236777652",
-			},
-			FlashDuration = 1.6,
-		},
-	},
-	Crucifixion = {
-		Type = "Guiding",
-		Enabled = true,
-		Range = 51,
-		Resist = false,
-		Break = true,
-	},
-	Death = {
-		Type = "Guiding",
-		Hints = { "Death", "Hints", "Go", "Here" },
-		Cause = "Ripper",
-	},
-})
-
-if not entity then return end
-
 TriggerJumpscareSequence = function(targetModel, targetPart)
-	if isJumpscaring then return end
+	if isJumpscaring or isBanished then return end
 
 	local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-	local model = targetModel or entity.Model or Workspace:FindFirstChild("RipperBla")
+	local model = targetModel or entityModel or Workspace:FindFirstChild("RipperBla")
 	if not model then return end
-	local part = targetPart or model:FindFirstChild("Ripe") or model.PrimaryPart
+	local part = targetPart or model:FindFirstChild("Ripe") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
 	if not part then return end
 
 	if character:GetAttribute("Hiding") then
@@ -644,9 +950,8 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 	end
 
 	isJumpscaring = true
-	pcall(function()
-		entity:Pause()
-	end)
+	isPaused = true
+	model:SetAttribute("Paused", true)
 	part.Anchored = true
 	task.wait(0.7)
 
@@ -654,18 +959,18 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		local hum = character:WaitForChild("Humanoid", 5)
 		local hrp = character:WaitForChild("HumanoidRootPart")
 		local camera = Workspace.CurrentCamera
-		local entityModel = model
-		local primaryPart = part
-
-		if not (entityModel and hum and hrp and primaryPart and camera) then return end
+		if not (model and hum and hrp and part and camera) then return end
 
 		local originalWalkSpeed = hum.WalkSpeed
 		local originalJumpPower = hum.JumpPower
 		hum.WalkSpeed = 0
 		hum.JumpPower = 0
 
-		local controlsModule = require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule")):GetControls()
-		controlsModule:Disable()
+		local controlsModule
+		pcall(function()
+			controlsModule = require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule")):GetControls()
+			controlsModule:Disable()
+		end)
 
 		local JumpscareSound = GetGitSound("https://github.com/Ic1000/Misc/raw/refs/heads/main/RipperJumpscareSlam.mp3", "Ripper_Slam_SFX")
 		if JumpscareSound then
@@ -683,12 +988,12 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 			end
 		end
 
-		SetAllParticlesTimeScale(entityModel, 1)
+		SetAllParticlesTimeScale(model, 1)
 
-		local ripeAttachment = primaryPart:FindFirstChild("Attachment", true)
+		local ripeAttachment = part:FindFirstChild("Attachment", true)
 		if ripeAttachment then
 			local emitter = ripeAttachment:FindFirstChild("Face1")
-			if emitter then
+			if emitter and emitter:IsA("ParticleEmitter") then
 				emitter.Texture = "rbxassetid://12737595583"
 				emitter.Size = NumberSequence.new(10)
 				emitter.Squash = NumberSequence.new(0)
@@ -706,21 +1011,21 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 
 		local lockConnection
 		lockConnection = RunService.RenderStepped:Connect(function(dt)
-			if not primaryPart or not primaryPart.Parent then
+			if not part or not part.Parent then
 				if lockConnection then lockConnection:Disconnect() end
 				return
 			end
-			local targetCFrame = CFrame.lookAt(startCFrame.Position, primaryPart.Position)
+			local targetCFrame = CFrame.lookAt(startCFrame.Position, part.Position)
 			lerpAlpha = math.clamp(lerpAlpha + dt * lerpSpeed, 0, 1)
 			if lerpAlpha < 1 then
 				camera.CFrame = startCFrame:Lerp(targetCFrame, lerpAlpha)
 			else
-				camera.CFrame = CFrame.lookAt(camera.CFrame.Position, primaryPart.Position)
+				camera.CFrame = CFrame.lookAt(camera.CFrame.Position, part.Position)
 			end
 		end)
 
 		task.wait(0.35)
-		SetAllParticlesTimeScale(entityModel, 0)
+		SetAllParticlesTimeScale(model, 0)
 
 		local Jumpscare = GetGitSound("https://github.com/eoyoustme/back/raw/main/Kill_with_static.mp3", "Kill")
 		if Jumpscare then
@@ -729,7 +1034,7 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 			Jumpscare.PlaybackSpeed = 1
 		end
 
-		for _, descendant in ipairs(entityModel:GetDescendants()) do
+		for _, descendant in ipairs(model:GetDescendants()) do
 			if descendant:IsA("Sound") then
 				descendant.Playing = false
 				descendant.Volume = 0
@@ -741,12 +1046,9 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		local MainUI = LocalPlayer.PlayerGui:WaitForChild("MainUI")
 		local Url = "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/Place_131351567799504_Frame_Jumpscare_Ripper_1790262146.txt"
 		local FileName = "Jumpscare_Ripper.txt"
-		if not isfile(FileName) then
-			pcall(function()
-				writefile(FileName, game:HttpGet(Url))
-			end)
-		end
-		local Obj = game:GetObjects(getcustomasset(FileName))[1]
+		DownloadFileSafe(Url, FileName)
+
+		local Obj = LoadInstanceFromUrl(Url, FileName)
 		if Obj then Obj.Parent = MainUI end
 
 		local UI = MainUI:WaitForChild("Jumpscare_Ripper", true)
@@ -807,12 +1109,10 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		task.wait()
 		if hum then hum.Health = 0 end
 
-		pcall(function()
-			ReplicatedStorage.GameStats["Player_" .. LocalPlayer.Name].Total.DeathCause.Value = "Ripper"
-		end)
+		SendDeathHintAndCause()
 
-		if entityModel and entityModel.Parent then
-			entityModel:Destroy()
+		if model and model.Parent then
+			model:Destroy()
 		end
 		if lockConnection then
 			lockConnection:Disconnect()
@@ -822,18 +1122,65 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		if hum and hum.Health > 0 then
 			hum.WalkSpeed = originalWalkSpeed
 			hum.JumpPower = originalJumpPower
-			controlsModule:Enable()
+			if controlsModule then
+				pcall(function() controlsModule:Enable() end)
+			end
 			GiveAchievement()
 		end
 	end)
 end
 
 -- ========================================================
--- CALLBACKS
+-- KHỞI CHẠY RIPPER ĐỘC LẬP
 -- ========================================================
-entity:SetCallback("OnSpawned", function()
-	local currentRoom = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
-	FlashRoomRed(currentRoom, 3, 0.8)
+local function StartRipperStandalone()
+	if isRunning then return end
+	isRunning = true
+
+	local loadedModel = LoadModelFromUrl(ENTITY_ASSET_URL, "RipperMoving.rbxm")
+	if not loadedModel then
+		warn("[RIPPER STANDALONE] Không tải được model RipperMoving.rbxm")
+		isRunning = false
+		return
+	end
+
+	entityModel = loadedModel:Clone()
+	entityModel.Name = "RipperBla"
+	entityModel:SetAttribute("Paused", false)
+	entityModel:SetAttribute("BeingBanished", false)
+
+	local primaryPart = entityModel.PrimaryPart or entityModel:FindFirstChildWhichIsA("BasePart", true)
+	if not primaryPart then
+		warn("[RIPPER STANDALONE] Model thiếu BasePart")
+		entityModel:Destroy()
+		isRunning = false
+		return
+	end
+	primaryPart.Anchored = true
+	entityModel.PrimaryPart = primaryPart
+
+	local rooms = GetSortedRooms()
+	local startRoom = rooms[1]
+	local spawnPart = startRoom and (startRoom:FindFirstChild("RoomEntrance") or startRoom:FindFirstChildWhichIsA("BasePart", true))
+	if not spawnPart then
+		warn("[RIPPER STANDALONE] Không tìm thấy điểm spawn ở phòng đầu")
+		entityModel:Destroy()
+		isRunning = false
+		return
+	end
+
+	entityModel:PivotTo(spawnPart.CFrame)
+	entityModel.Parent = Workspace
+
+	local curRoom = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value)) or startRoom
+	FlashRoomRed(curRoom, 3, 0.8)
+	TriggerEarthquake()
+
+	if RIPPER_CONFIG.Lights.Flicker.Enabled and curRoom then
+		pcall(function()
+			require(ReplicatedStorage.ModulesClient.Module_Events).flicker(curRoom, RIPPER_CONFIG.Lights.Flicker.Duration)
+		end)
+	end
 
 	task.spawn(function()
 		local sound5 = Instance.new("Sound")
@@ -847,20 +1194,14 @@ entity:SetCallback("OnSpawned", function()
 		task.wait(7)
 		sound5:Destroy()
 	end)
-end)
 
-entity:SetCallback("OnCrucified", function()
-	ShowCrucifixFace(entity.Model)
-end)
+	task.wait(4)
+	if not entityModel or not entityModel.Parent or isBanished then
+		isRunning = false
+		return
+	end
 
-entity:SetCallback("OnEnterRoom", function(room: Model)
-	FlashRoomRed(room, 3, 0.8)
-end)
-
-entity:SetCallback("OnStartMoving", function()
-	local entityModel = entity.Model
-	local ripe = entityModel and (entityModel:FindFirstChild("Ripe") or entityModel.PrimaryPart)
-
+	local ripe = entityModel:FindFirstChild("Ripe") or primaryPart
 	local urls = {
 		{ "https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie" },
 		{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/Ripper%20bresking%20stuff%202.mp3", "kdjjccj" },
@@ -880,9 +1221,9 @@ entity:SetCallback("OnStartMoving", function()
 	task.spawn(function()
 		local conn
 		conn = RunService.Heartbeat:Connect(function()
-			local character = LocalPlayer.Character
-			local hrp = character and character:FindFirstChild("HumanoidRootPart")
-			if not hrp or not ripe or not ripe.Parent or not breaking.Parent then
+			local char = LocalPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if not hrp or not ripe or not ripe.Parent or not breaking.Parent or isBanished then
 				if conn then conn:Disconnect() end
 				return
 			end
@@ -903,19 +1244,73 @@ entity:SetCallback("OnStartMoving", function()
 		end)
 	end)
 
-	-- Quét tới cửa phòng mới nhất để chạy phá cửa + ClientOpen:FireServer()
+	local roomChangedConn = CurrentRooms.ChildAdded:Connect(function(newRoom)
+		task.wait(0.1)
+		if entityModel and entityModel.Parent and not isJumpscaring and not isBanished then
+			FlashRoomRed(newRoom, 3, 0.8)
+			if RIPPER_CONFIG.Lights.Shatter then
+				pcall(function()
+					require(ReplicatedStorage.ModulesClient.Module_Events).shatter(newRoom)
+				end)
+			end
+		end
+	end)
+
+	-- Vòng lặp Crucifix, CameraShake và raycast độc lập
 	task.spawn(function()
-		while entity:IsAlive() and not blaTriggered do
-			local model = entity.Model
-			if model and not model:GetAttribute("BeingBanished") and not model:GetAttribute("Paused") and not isJumpscaring then
+		local lastShake = 0
+		while entityModel and entityModel.Parent and not isJumpscaring and not isBanished do
+			if not isPaused then
+				local char = LocalPlayer.Character
+				local hum = char and char:FindFirstChildWhichIsA("Humanoid")
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				if char and hum and hrp and hum.Health > 0 then
+					local origin = entityModel:GetPivot().Position
+					local dist = (hrp.Position - origin).Magnitude
+
+					if RIPPER_CONFIG.Crucifixion.Enabled and dist <= RIPPER_CONFIG.Crucifixion.Range then
+						local hasCruc, tool = HasEquippedCrucifix(char)
+						if hasCruc and tool and HasClearLineToPlayer(entityModel, RIPPER_CONFIG.Crucifixion.Range) then
+							tool:Destroy()
+							CrucifixEntity(entityModel, char)
+							break
+						end
+					end
+
+					if RIPPER_CONFIG.CameraShake.Enabled and dist <= RIPPER_CONFIG.CameraShake.Range and tick() - lastShake >= (RIPPER_CONFIG.CameraShake.Values[3] or 0.1) then
+						lastShake = tick()
+						local scale = math.clamp((RIPPER_CONFIG.CameraShake.Range - dist) / RIPPER_CONFIG.CameraShake.Range, 0, 1)
+						ShakeCamera(
+							(RIPPER_CONFIG.CameraShake.Values[1] or 10) * scale,
+							(RIPPER_CONFIG.CameraShake.Values[2] or 27) * scale,
+							RIPPER_CONFIG.CameraShake.Values[3] or 0.1,
+							RIPPER_CONFIG.CameraShake.Values[4] or 0.4
+						)
+					end
+
+					if HasClearLineToPlayer(entityModel, DETECT_RANGE) then
+						TriggerJumpscareSequence(entityModel, ripe)
+						break
+					end
+				end
+			end
+			task.wait(RAYCAST_INTERVAL)
+		end
+	end)
+
+	-- Theo dõi chạm cửa phòng mới nhất -> chạy RunBla + ClientOpen
+	task.spawn(function()
+		while entityModel and entityModel.Parent and not blaTriggered and not isJumpscaring and not isBanished do
+			if not isPaused then
 				local room = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
 				local door = room and room:FindFirstChild("Door")
 				if door then
-					local dist = (model:GetPivot().Position - door:GetPivot().Position).Magnitude
+					local dist = (entityModel:GetPivot().Position - door:GetPivot().Position).Magnitude
 					if dist <= 8 then
 						blaTriggered = true
-						entity:Pause()
-						RunBla(entity)
+						isPaused = true
+						entityModel:SetAttribute("Paused", true)
+						RunBla(entityModel)
 						break
 					end
 				end
@@ -923,19 +1318,45 @@ entity:SetCallback("OnStartMoving", function()
 			task.wait(0.05)
 		end
 	end)
-end)
 
-entity:SetCallback("OnDamagePlayer", function()
-	TriggerJumpscareSequence(entity.Model, nil)
-end)
+	-- Di chuyển theo node tự động
+	local pathNodes = CollectAllPathNodes()
+	local nodeConn = CurrentRooms.ChildAdded:Connect(function(newRoom)
+		task.spawn(function()
+			newRoom:WaitForChild("RoomEntrance", 2)
+			for _, n in ipairs(GetNodesFromRoom(newRoom)) do
+				if not table.find(pathNodes, n) then
+					table.insert(pathNodes, n)
+				end
+			end
+		end)
+	end)
 
-entity:SetCallback("OnDespawned", function()
-	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildWhichIsA("Humanoid")
-	if hum and hum.Health > 0 then
-		GiveAchievement()
+	local idx = 1
+	while idx <= #pathNodes and entityModel and entityModel.Parent and not blaTriggered and not isJumpscaring and not isBanished do
+		local node = pathNodes[idx]
+		if node and node.Parent then
+			MoveModelToCFrame(entityModel, node.CFrame + Vector3.new(0, 3, 0), BASE_SPEED)
+		end
+		idx += 1
 	end
-end)
 
----====== Run Entity ======---
-entity:Run(true)
+	if nodeConn then nodeConn:Disconnect() end
+	if roomChangedConn then roomChangedConn:Disconnect() end
+
+	if entityModel and entityModel.Parent and not blaTriggered and not isJumpscaring and not isBanished then
+		MoveModelToCFrame(entityModel, entityModel:GetPivot() - Vector3.new(0, 300, 0), BASE_SPEED)
+		if entityModel and entityModel.Parent and not isJumpscaring and not isBanished then
+			entityModel:Destroy()
+		end
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildWhichIsA("Humanoid")
+		if hum and hum.Health > 0 then
+			GiveAchievement()
+		end
+	end
+
+	isRunning = false
+end
+
+StartRipperStandalone()
