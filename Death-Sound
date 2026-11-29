@@ -1,65 +1,48 @@
-local filename = "hardcore_music_guiding_light.mp3"
-local url = "https://raw.githubusercontent.com/Ic1000/Hardcore-Fixed/main/Hardcore%20Guiding.mp3"
-
--- Check if the file doesn't exist, then download it
-if not isfile(filename) then
-    local success, response = pcall(function()
-        return game:HttpGet(url)
-    end)
-    
-    if success and response then
-        writefile(filename, response)
-    else
-        warn("Failed to download the music file.")
-        return -- Stops execution if the download fails to prevent further errors
-    end
-end
-
--- Get the custom asset string
-local asset = getcustomasset(filename)
-
--- Safely path to the Blue/Guiding Light music object
-local localPlayer = game.Players.LocalPlayer
+local Players = game:GetService("Players")
+local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
-local healthMusic = playerGui:WaitForChild("MainUI"):WaitForChild("Initiator"):WaitForChild("Main_Game"):WaitForChild("Health"):WaitForChild("Music"):WaitForChild("Blue")
+local musicFolder = playerGui:WaitForChild("MainUI")
+	:WaitForChild("Initiator")
+	:WaitForChild("Main_Game")
+	:WaitForChild("Health")
+	:WaitForChild("Music")
 
--- Apply the custom asset and replay if it's already playing
-healthMusic.SoundId = asset
-if healthMusic.IsPlaying then
-    healthMusic:Stop()
-    healthMusic:Play()
+local function ApplyCustomMusic(soundName, fileName, url)
+	local soundObj = musicFolder:FindFirstChild(soundName)
+	if not soundObj then
+		warn("Không tìm thấy sound: " .. tostring(soundName))
+		return
+	end
+
+	if not isfile(fileName) then
+		local success, response = pcall(function()
+			return game:HttpGet(url)
+		end)
+
+		if success and type(response) == "string" and #response > 0 then
+			writefile(fileName, response)
+		else
+			warn("Failed to download the music file: " .. tostring(fileName))
+			return
+		end
+	end
+
+	local asset = getcustomasset(fileName)
+	soundObj.SoundId = asset
+	if soundObj.IsPlaying then
+		soundObj:Stop()
+		soundObj:Play()
+	end
 end
 
--- bro
+ApplyCustomMusic(
+	"Blue",
+	"hardcore_music_guiding_light.mp3",
+	"https://raw.githubusercontent.com/Ic1000/Hardcore-Fixed/main/Hardcore%20Guiding.mp3"
+)
 
-local filename = "hardcore_music_curious_light.mp3"
-local url = "https://github.com/Ic1000/Hardcore-Modes/raw/refs/heads/main/Mischievous%20Light%20Sound.mp3"
-
--- Check if the file doesn't exist, then download it
-if not isfile(filename) then
-    local success, response = pcall(function()
-        return game:HttpGet(url)
-    end)
-    
-    if success and response then
-        writefile(filename, response)
-    else
-        warn("Failed to download the music file.")
-        return -- Stops execution if the download fails to prevent further errors
-    end
-end
-
--- Get the custom asset string
-local asset = getcustomasset(filename)
-
--- Safely path to the Yellow/Curious Light music object
-local localPlayer = game.Players.LocalPlayer
-local playerGui = localPlayer:WaitForChild("PlayerGui")
-local HealthMusic = playerGui:WaitForChild("MainUI"):WaitForChild("Initiator"):WaitForChild("Main_Game"):WaitForChild("Health"):WaitForChild("Music"):WaitForChild("Yellow")
-
--- Apply the custom asset and replay if it's already playing
-healthMusic.SoundId = asset
-if HealthMusic.IsPlaying then
-    HealthMusic:Stop()
-    HealthMusic:Play()
-end
+ApplyCustomMusic(
+	"Yellow",
+	"hardcore_music_curious_light.mp3",
+	"https://github.com/Ic1000/Hardcore-Modes/raw/refs/heads/main/Mischievous%20Light%20Sound.mp3"
+)
