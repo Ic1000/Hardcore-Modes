@@ -746,7 +746,7 @@ local function MoveRebound(isFinalRebound)
 	end
 	isJumpscaring = false
 
-	local s = LoadCustomInstance("rbxassetid://94638439855560", workspace)
+	local s = LoadCustomInstance("rbxassetid://12254145022", workspace)
 	if not s then
 		return false
 	end
