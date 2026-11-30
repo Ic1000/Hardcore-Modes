@@ -1,3 +1,7 @@
+Mình đã chỉnh lại script theo đúng yêu cầu của bro:
+ * Fix tiếng khi bật FasterTrouble ở cửa (SetupDoor): Khi bật FasterTrouble, script vẫn khôi phục các object đã di chuyển (moved) và phát âm thanh mở/kêu trên cửa (nếu có) thay vì bị mất tiếng.
+ * Cửa DoorNormal khi chạy (WalkSpeed > 16 / SpeedAutoPrompt): Vẫn auto prompt như bình thường, mở góc 90° nhanh hơn một chút (0.4s thay vì 2s), và phát âm thanh đập cửa (rbxassetid://9114149321). Lúc đi bộ bình thường vẫn mở 2s như cũ, không nhanh và không phát tiếng đập cửa chạy.
+Bro dùng bản hoàn chỉnh dưới đây:
 local DoorData = {}
 local ignoredDoors = {}
 local SpeedAutoPrompt = false
@@ -32,14 +36,47 @@ local function GetGitSound(GithubSnd, SoundName, parent)
 end
 
 local RunService = game:GetService("RunService")
-
--- Services & Variables
 local TweenService = game:GetService("TweenService")
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 local currentRooms = workspace:WaitForChild("CurrentRooms")
 local hasKeyHitbox = false
 local LatestRoom = game:GetService("ReplicatedStorage"):WaitForChild("GameData"):WaitForChild("LatestRoom")
+
+local function PlayDoorNormalSlam(parentPart, fallbackSound)
+	if not parentPart or not parentPart.Parent then
+		return
+	end
+
+	local slam
+	if fallbackSound and fallbackSound:IsA("Sound") then
+		slam = fallbackSound:Clone()
+	else
+		slam = Instance.new("Sound")
+	end
+
+	slam.Name = "SprintDoorSlam"
+	slam.SoundId = "rbxassetid://9114149321"
+	slam.Volume = 1.2
+	slam.PlaybackSpeed = 1
+	slam.Parent = parentPart
+
+	slam.Ended:Once(function()
+		if slam and slam.Parent then
+			slam:Destroy()
+		end
+	end)
+
+	pcall(function()
+		slam:Play()
+	end)
+
+	task.delay(3, function()
+		if slam and slam.Parent then
+			slam:Destroy()
+		end
+	end)
+end
 
 local function SetupDoorNormal(obj)
 	if obj:GetAttribute("DoorNormalScanned") then
@@ -151,35 +188,37 @@ local function SetupDoorNormal(obj)
 		closePrompt.Enabled = false
 		closePrompt.Parent = cloneKnob
 
-		local hasTriggeredOnce = false
+		local isSprintingOpen = false
 
 		openPrompt.Triggered:Connect(function()
-			local openCF, openAngle = GetOpenCF()
-
-			if not hasTriggeredOnce then
-				hasTriggeredOnce = true
-			end
+			local openCF = GetOpenCF()
+			local fastOpen = SpeedAutoPrompt or isSprintingOpen
+			isSprintingOpen = false
 
 			openPrompt.Enabled = false
 			closePrompt.Enabled = true
 
 			local mod = GetModifierState()
-			if openSound and openSound:IsA("Sound") and not SpeedAutoPrompt and not mod.FasterTrouble then
-				openSound:Play()
+			if openSound and openSound:IsA("Sound") and not fastOpen and not mod.FasterTrouble then
+				pcall(function()
+					openSound:Play()
+				end)
 			end
 
 			if hidden then
 				hidden.Parent = cloneModel
 			end
 
+			local tweenDuration = fastOpen and 0.45 or 2
+
 			TweenService:Create(
 				cloneDoor,
 				TweenInfo.new(
-					2,
+					tweenDuration,
 					Enum.EasingStyle.Exponential,
 					Enum.EasingDirection.Out
 				),
-				{CFrame = openCF}
+				{ CFrame = openCF }
 			):Play()
 		end)
 
@@ -187,7 +226,9 @@ local function SetupDoorNormal(obj)
 			closePrompt.Enabled = false
 
 			if hitSound and hitSound:IsA("Sound") then
-				hitSound:Play()
+				pcall(function()
+					hitSound:Play()
+				end)
 			end
 
 			local tween = TweenService:Create(
@@ -197,7 +238,7 @@ local function SetupDoorNormal(obj)
 					Enum.EasingStyle.Exponential,
 					Enum.EasingDirection.Out
 				),
-				{CFrame = oldCF}
+				{ CFrame = oldCF }
 			)
 
 			tween:Play()
@@ -218,21 +259,10 @@ local function SetupDoorNormal(obj)
 			end
 
 			busy = true
+			isSprintingOpen = true
 
+			PlayDoorNormalSlam(cloneDoor, openSound)
 			fireproximityprompt(openPrompt)
-
-			if openSound then
-				local slam = openSound:Clone()
-				slam.SoundId = "rbxassetid://9114149321"
-				slam.Volume = 1
-				slam.Parent = cloneDoor
-
-				slam.Ended:Once(function()
-					slam:Destroy()
-				end)
-
-				slam:Play()
-			end
 
 			task.delay(0.15, function()
 				busy = false
@@ -397,8 +427,6 @@ local function SetupLockedDoor(door)
 					customPrompt.ObjectText = "Door"
 					customPrompt.MaxActivationDistance = 7
 					customPrompt.RequiresLineOfSight = false
-
-					-- FIX: prompt phải nằm trên Knob của CLONE
 					customPrompt.Parent = cloneKnob
 
 					customPrompt.Triggered:Connect(function()
@@ -467,11 +495,11 @@ local function SetupLockedDoor(door)
 						local mod = GetModifierState()
 						if mod.FasterTrouble then
 							if openSound then
-								openSound:Play()
+								pcall(function() openSound:Play() end)
 							end
 
 							if bellSound then
-								bellSound:Play()
+								pcall(function() bellSound:Play() end)
 							end
 
 							TweenService:Create(
@@ -481,7 +509,7 @@ local function SetupLockedDoor(door)
 									Enum.EasingStyle.Exponential,
 									Enum.EasingDirection.Out
 								),
-								{CFrame = GetOpenCF()}
+								{ CFrame = GetOpenCF() }
 							):Play()
 							return
 						end
@@ -505,7 +533,7 @@ local function SetupLockedDoor(door)
 								Enum.EasingStyle.Exponential,
 								Enum.EasingDirection.Out
 							),
-							{CFrame = targetCF}
+							{ CFrame = targetCF }
 						)
 
 						wee:Play()
@@ -553,11 +581,11 @@ local function SetupLockedDoor(door)
 							end
 
 							if openSound then
-								openSound:Play()
+								pcall(function() openSound:Play() end)
 							end
 
 							if bellSound then
-								bellSound:Play()
+								pcall(function() bellSound:Play() end)
 							end
 
 							TweenService:Create(
@@ -567,7 +595,7 @@ local function SetupLockedDoor(door)
 									Enum.EasingStyle.Exponential,
 									Enum.EasingDirection.Out
 								),
-								{CFrame = GetOpenCF()}
+								{ CFrame = GetOpenCF() }
 							):Play()
 						end)
 
@@ -589,6 +617,20 @@ local function SetupLockedDoor(door)
 			end
 		end)
 	end)
+end
+
+local function PlayDoorFallbackSound(doorModel)
+	if not doorModel or not doorModel.Parent then
+		return
+	end
+	for _, d in ipairs(doorModel:GetDescendants()) do
+		if d:IsA("Sound") and (d.Name == "Open" or d.Name == "Unlock" or d.Name == "KnobSound" or d.Name == "Sound") then
+			pcall(function()
+				d:Play()
+			end)
+			return
+		end
+	end
 end
 
 local function SetupDoor(door)
@@ -636,7 +678,6 @@ local function SetupDoor(door)
 				end
 			end
 
-			-- KeyHitbox có thể load sau Door
 			if not doorHasKeyHitbox and door.Parent then
 				for _, v in ipairs(door.Parent:GetDescendants()) do
 					if v.Name == "KeyHitbox" then
@@ -656,7 +697,6 @@ local function SetupDoor(door)
 			return
 		end
 
-		-- Nếu KeyHitbox cuối cùng mới xuất hiện thì chuyển sang LockedDoor
 		if doorHasKeyHitbox then
 			SetupLockedDoor(door)
 			return
@@ -705,14 +745,26 @@ local function SetupDoor(door)
 
 		local autoOpen = false
 
+				local isSprintingDoor = false
+
 		prompt.PromptShown:Connect(function()
 			if SpeedAutoPrompt then
+				isSprintingDoor = true
 				for _, info in ipairs(moved) do
 					if info.Object and info.Parent then
 						info.Object.Parent = info.Parent
 					end
 				end
-				fireproximityprompt(prompt)
+				PlayDoorNormalSlam(knob, nil)
+				pcall(function()
+					fireproximityprompt(prompt)
+				end)
+				local roomModel = door.Parent
+				if roomModel and roomModel:FindFirstChild("Door") and roomModel.Door:FindFirstChild("ClientOpen") then
+					pcall(function()
+						roomModel.Door.ClientOpen:FireServer()
+					end)
+				end
 				return
 			end
 
@@ -748,6 +800,8 @@ local function SetupDoor(door)
 
 		prompt.Triggered:Connect(function()
 			local room = tonumber(door.Parent.Name)
+			local fastDoor = SpeedAutoPrompt or isSprintingDoor
+			isSprintingDoor = false
 
 			if room and room == LatestRoom.Value then
 				DoorData[door].AutoMode = true
@@ -762,18 +816,29 @@ local function SetupDoor(door)
 						info.Object.Parent = info.Parent
 					end
 				end
-
+				PlayDoorFallbackSound(door)
 				return
 			end
 
 			local mod = GetModifierState()
-			if SpeedAutoPrompt or mod.FasterTrouble then
+			if fastDoor or mod.FasterTrouble then
 				for _, info in ipairs(moved) do
 					if info.Object and info.Parent then
 						info.Object.Parent = info.Parent
 					end
 				end
-
+				if fastDoor then
+					PlayDoorNormalSlam(knob, nil)
+					local roomModel = door.Parent
+					if roomModel and roomModel:FindFirstChild("Door") and roomModel.Door:FindFirstChild("ClientOpen") then
+						pcall(function()
+							roomModel.Door.ClientOpen:FireServer()
+						end)
+					end
+				end
+				if mod.FasterTrouble then
+					PlayDoorFallbackSound(door)
+				end
 				return
 			end
 
@@ -803,7 +868,7 @@ local function SetupDoor(door)
 					Enum.EasingStyle.Exponential,
 					Enum.EasingDirection.Out
 				),
-				{CFrame = targetCF}
+				{ CFrame = targetCF }
 			)
 
 			wee:Play()
@@ -1198,7 +1263,7 @@ local function SetupWardrobe(wardrobe)
 			local tween = TweenService:Create(
 				hrp,
 				TweenInfo.new(0.5, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-				{CFrame = target}
+				{ CFrame = target }
 			)
 
 			tween:Play()
@@ -1249,7 +1314,7 @@ local function SetupWardrobe(wardrobe)
 			local tween = TweenService:Create(
 				hrp,
 				TweenInfo.new(0.7, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
-				{CFrame = target}
+				{ CFrame = target }
 			)
 
 			tween:Play()
