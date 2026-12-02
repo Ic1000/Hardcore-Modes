@@ -1,22 +1,73 @@
 local env = (getgenv and getgenv()) or _G
 local delay = ((env.FasterTrouble == true) or (_G.FasterTrouble == true)) and 1 or 2
 
+local function GetNearbyDreadRooms(player)
+	local rooms = {}
+	local currentRooms = workspace:FindFirstChild("CurrentRooms")
+	if not currentRooms then
+		return rooms
+	end
+
+	local repStorage = game:GetService("ReplicatedStorage")
+	local gameData = repStorage:FindFirstChild("GameData")
+	local latestRoomObj = gameData and gameData:FindFirstChild("LatestRoom")
+	local centerIndex = tonumber(latestRoomObj and latestRoomObj.Value) or (player and tonumber(player:GetAttribute("CurrentRoom")))
+
+	if type(centerIndex) == "number" then
+		for idx = math.max(0, centerIndex - 2), centerIndex + 1 do
+			local room = currentRooms:FindFirstChild(tostring(idx))
+			if room then
+				table.insert(rooms, room)
+			end
+		end
+	else
+		for _, room in ipairs(currentRooms:GetChildren()) do
+			table.insert(rooms, room)
+		end
+	end
+
+	return rooms
+end
+
 local function IsPlayerHiding(player)
 	local char = player and player.Character
 	if not char then
 		return false
 	end
 
-	if char:GetAttribute("Hiding") == true then
+	if char:GetAttribute("Hiding") == true or (player and player:GetAttribute("Hiding") == true) then
 		return true
 	end
 
-	local currentRooms = workspace:FindFirstChild("CurrentRooms")
-	if currentRooms then
-		for _, room in ipairs(currentRooms:GetChildren()) do
-			for _, obj in ipairs(room:GetDescendants()) do
-				if obj.Name == "HiddenPlayer" and obj:IsA("ValueBase") and obj.Value == player.Name then
-					return true
+	local hrp = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart or char:FindFirstChildWhichIsA("BasePart")
+	local nearbyRooms = GetNearbyDreadRooms(player)
+
+	for _, room in ipairs(nearbyRooms) do
+		for _, obj in ipairs(room:GetDescendants()) do
+			if obj.Name == "HiddenPlayer" and obj:IsA("ValueBase") and obj.Value == player.Name then
+				return true
+			end
+
+			if hrp and obj:IsA("Model") then
+				local lower = obj.Name:lower()
+				if lower:find("wardrobe")
+					or lower:find("closet")
+					or lower:find("locker")
+					or lower:find("bed")
+					or lower:find("cabinet")
+					or lower:find("hide")
+				then
+					local ok, cf, size = pcall(obj.GetBoundingBox, obj)
+					if ok and cf and size then
+						local localPos = cf:PointToObjectSpace(hrp.Position)
+						local pad = 1.2
+						if math.abs(localPos.X) <= (size.X * 0.5 + pad)
+							and math.abs(localPos.Y) <= (size.Y * 0.5 + pad)
+							and math.abs(localPos.Z) <= (size.Z * 0.5 + pad)
+						then
+							return true
+						end
+					end
 				end
 			end
 		end
@@ -70,29 +121,81 @@ local function spawnDreadFull()
 		return sound
 	end
 
-	-- 2. Hàm Raycast kiểm tra xem người chơi có đang nhìn trực diện vào Dread hay không
+	-- 2. Hàm Raycast/Spherecast đa điểm kiểm tra xem người chơi có đang nhìn trực diện vào Dread hay không
 	local function isLookingAtEntity(entityPart)
+		local player = game.Players.LocalPlayer
+		if IsPlayerHiding(player) then
+			return false
+		end
+
 		local camera = workspace.CurrentCamera
+		if not camera then
+			return false
+		end
+
 		local entityPos = entityPart.Position
 		local viewportPoint, isOnScreen = camera:WorldToViewportPoint(entityPos)
+		local isVisible = isOnScreen and (0 < viewportPoint.Z)
+		if not isVisible then
+			return false
+		end
 
-		local isVisible = isOnScreen
-		if isOnScreen then
-			isVisible = 0 < viewportPoint.Z
+		local character = player and player.Character
+		if not character then
+			return false
+		end
+
+		local hrp = character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("UpperTorso") or character.PrimaryPart
+		local head = character:FindFirstChild("Head")
+		if not hrp and not head then
+			return false
+		end
+
+		local excludeList = { character }
+		if entityPart.Parent then
+			table.insert(excludeList, entityPart.Parent)
+		end
+
+		-- Không loại trừ HidingSpot để cánh tủ/vách tủ chặn tầm nhìn
+		for _, room in ipairs(GetNearbyDreadRooms(player)) do
+			for _, desc in ipairs(room:GetDescendants()) do
+				if desc:IsA("BasePart") and desc.CanCollide == false and desc.Transparency >= 0.95 then
+					table.insert(excludeList, desc)
+				end
+			end
 		end
 
 		local raycastParams = RaycastParams.new()
-		raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
-		raycastParams.FilterDescendantsInstances = {entityPart.Parent}
+		raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+		raycastParams.IgnoreWater = true
+		raycastParams.FilterDescendantsInstances = excludeList
 
-		local character = game.Players.LocalPlayer.Character
-		if not character or not character:FindFirstChild("UpperTorso") then return false end
+		local samplePoints = {}
+		if hrp then
+			table.insert(samplePoints, hrp.Position)
+			table.insert(samplePoints, hrp.Position + (hrp.CFrame.RightVector * 0.7))
+			table.insert(samplePoints, hrp.Position - (hrp.CFrame.RightVector * 0.7))
+		end
+		if head then
+			table.insert(samplePoints, head.Position)
+			table.insert(samplePoints, head.Position + Vector3.new(0, 0.45, 0))
+		end
 
-		local rayResult = workspace:Raycast(entityPos, character.UpperTorso.Position - entityPos, raycastParams)
-		local hitInstance = rayResult and rayResult.Instance
-		local hitParent = hitInstance and hitInstance.Parent
+		local clearCount = 0
+		for _, pt in ipairs(samplePoints) do
+			local delta = pt - entityPos
+			local dist = delta.Magnitude
+			if dist > 0.01 then
+				local dir = delta.Unit
+				local hit = workspace:Spherecast(entityPos, 0.75, dir * dist, raycastParams)
+					or workspace:Raycast(entityPos, dir * dist, raycastParams)
+				if hit == nil then
+					clearCount = clearCount + 1
+				end
+			end
+		end
 
-		return isVisible and (hitParent == character)
+		return clearCount >= 2
 	end
 
 	-- 3. Khởi tạo hiệu ứng rung lắc camera ban đầu
