@@ -177,33 +177,127 @@ local function ShakeCamera(intensity, damping, fadeIn, fadeOut)
 end
 
 -- Hàm bắn raycast kiểm tra người chơi không núp và không bị che khuất
+local function GetNearbyRipperRooms()
+	local rooms = {}
+	local centerIndex = tonumber(LatestRoom.Value) or tonumber(LocalPlayer:GetAttribute("CurrentRoom"))
+
+	if type(centerIndex) == "number" then
+		for idx = math.max(0, centerIndex - 1), centerIndex + 1 do
+			local room = CurrentRooms:FindFirstChild(tostring(idx))
+			if room then
+				table.insert(rooms, room)
+			end
+		end
+	else
+		for _, room in ipairs(CurrentRooms:GetChildren()) do
+			table.insert(rooms, room)
+		end
+	end
+
+	return rooms
+end
+
+local function IsPlayerHiddenRetro(char, hrp)
+	if not char then return false end
+	if char:GetAttribute("Hiding") == true or LocalPlayer:GetAttribute("Hiding") == true then
+		return true
+	end
+	if not hrp then return false end
+
+	for _, room in ipairs(GetNearbyRipperRooms()) do
+		for _, desc in ipairs(room:GetDescendants()) do
+			if desc:IsA("Model") then
+				local lower = desc.Name:lower()
+				if lower:find("wardrobe") or lower:find("closet") or lower:find("locker") or lower:find("bed") then
+					local ok, cf, size = pcall(desc.GetBoundingBox, desc)
+					if ok and cf and size then
+						local localPos = cf:PointToObjectSpace(hrp.Position)
+						local pad = 1.2
+						if math.abs(localPos.X) <= (size.X * 0.5 + pad)
+							and math.abs(localPos.Y) <= (size.Y * 0.5 + pad)
+							and math.abs(localPos.Z) <= (size.Z * 0.5 + pad)
+						then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return false
+end
+
+local function BuildRipperSightParams(char, model)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
+
+	local exclude = {}
+	if char then table.insert(exclude, char) end
+	if model then table.insert(exclude, model) end
+
+	-- Không loại trừ HidingSpot để tủ/vách chắn chặn tia nhìn
+	for _, room in ipairs(GetNearbyRipperRooms()) do
+		for _, desc in ipairs(room:GetDescendants()) do
+			if desc:IsA("BasePart") and desc.CanCollide == false and desc.Transparency >= 0.95 then
+				table.insert(exclude, desc)
+			end
+		end
+	end
+
+	params.FilterDescendantsInstances = exclude
+	return params
+end
+
+-- Hàm bắn raycast/spherecast đa điểm kiểm tra người chơi không núp và không bị che khuất
 local function HasClearLineToPlayer(model, range)
 	if isJumpscaring or isBanished or not model or not model.Parent then
 		return false
 	end
+
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildWhichIsA("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not char or not hum or hum.Health <= 0 or not hrp then
+	local head = char and char:FindFirstChild("Head")
+	local fallbackRoot = hrp or (char and (char.PrimaryPart or char:FindFirstChildWhichIsA("BasePart")))
+
+	if not char or not hum or hum.Health <= 0 or (not fallbackRoot and not head) then
 		return false
 	end
-	if char:GetAttribute("Hiding") then
+
+	if IsPlayerHiddenRetro(char, fallbackRoot) then
 		return false
 	end
 
 	local origin = model:GetPivot().Position
-	local toPlayer = hrp.Position - origin
-	if toPlayer.Magnitude > range then
-		return false
+	local params = BuildRipperSightParams(char, model)
+
+	local samplePoints = {}
+	if fallbackRoot then
+		table.insert(samplePoints, fallbackRoot.Position)
+		table.insert(samplePoints, fallbackRoot.Position + (fallbackRoot.CFrame.RightVector * 0.7))
+		table.insert(samplePoints, fallbackRoot.Position - (fallbackRoot.CFrame.RightVector * 0.7))
+	end
+	if head then
+		table.insert(samplePoints, head.Position)
+		table.insert(samplePoints, head.Position + Vector3.new(0, 0.45, 0))
 	end
 
-	local rayParams = RaycastParams.new()
-	rayParams.FilterType = Enum.RaycastFilterType.Exclude
-	rayParams.FilterDescendantsInstances = { model, char, CollectionService:GetTagged("HidingSpot") }
-	rayParams.IgnoreWater = true
+	local clearCount = 0
+	for _, pt in ipairs(samplePoints) do
+		local delta = pt - origin
+		local dist = delta.Magnitude
+		if dist > 0.01 and dist <= range then
+			local dir = delta.Unit
+			local hit = Workspace:Spherecast(origin, 0.75, dir * dist, params) or Workspace:Raycast(origin, dir * dist, params)
+			if hit == nil then
+				clearCount += 1
+			end
+		end
+	end
 
-	local hit = Workspace:Raycast(origin, toPlayer, rayParams)
-	return hit == nil
+	return clearCount >= 2
 end
 
 -- ========================================================
@@ -1106,7 +1200,8 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 	local part = targetPart or model:FindFirstChild("Ripe") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
 	if not part then return end
 
-	if character:GetAttribute("Hiding") then
+		local hrpCheck = character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart or character:FindFirstChildWhichIsA("BasePart")
+	if IsPlayerHiddenRetro(character, hrpCheck) then
 		return
 	end
 
@@ -1300,9 +1395,9 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		sound.Parent = SoundService
 		sound:Play()
 		
-		pcall(function()
-					ReplicatedStorage.GameStats["Player_" .. player.Name].Total.DeathCause.Value = "Ripper"
-				end)
+			pcall(function()
+		ReplicatedStorage.GameStats["Player_" .. LocalPlayer.Name].Total.DeathCause.Value = "Ripper"
+	end)
 
 				-- 2. Gửi bảng thông báo chết màu xanh dương chuẩn Guiding Light của Ripper (Cause = "Ripper")
 				local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
