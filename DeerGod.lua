@@ -101,6 +101,68 @@ end)
 camShake:Start()
 camShake:Shake(CameraShaker.Presets.Earthquake)
 
+local function LoadModelFlexible(source, cacheName)
+	if type(source) ~= "string" or source == "" then
+		return nil
+	end
+
+	local filePrefix = cacheName or "Custom_Entity_Model"
+	local isUrl = source:match("^https?://") ~= nil
+
+	if isUrl then
+		-- Chuẩn hóa link blob GitHub sang raw nếu người dùng dán link /blob/
+		local rawUrl = source:gsub("^https://github%.com/([^/]+/[^/]+)/blob/(.+)$", "https://raw.githubusercontent.com/%1/%2")
+		if rawUrl:find("raw%.githubusercontent%.com") and not rawUrl:find("?") then
+			rawUrl = rawUrl .. "?raw=true"
+		end
+
+		local fileName = filePrefix .. ".rbxm"
+		if type(writefile) == "function" then
+			local ok, body = pcall(function()
+				return game:HttpGet(rawUrl)
+			end)
+			if ok and type(body) == "string" and #body > 0 then
+				pcall(writefile, fileName, body)
+			end
+		end
+
+		local getter = getcustomasset or getsynasset
+		if type(getter) == "function" and type(isfile) == "function" and isfile(fileName) then
+			local okAsset, assetId = pcall(getter, fileName)
+			if okAsset and assetId and type(game.GetObjects) == "function" then
+				local okObjs, objs = pcall(function()
+					return game:GetObjects(assetId)
+				end)
+				if okObjs and type(objs) == "table" and objs[1] then
+					return objs[1]
+				end
+			end
+		end
+
+		if type(game.GetObjects) == "function" then
+			local okDirect, objsDirect = pcall(function()
+				return game:GetObjects(rawUrl)
+			end)
+			if okDirect and type(objsDirect) == "table" and objsDirect[1] then
+				return objsDirect[1]
+			end
+		end
+		return nil
+	end
+
+	local assetId = source:match("^rbxassetid://") and source or ("rbxassetid://" .. source)
+	if type(game.GetObjects) == "function" then
+		local ok, objs = pcall(function()
+			return game:GetObjects(assetId)
+		end)
+		if ok and type(objs) == "table" and objs[1] then
+			return objs[1]
+		end
+	end
+
+	return nil
+end
+
 local function GetGitSound(GithubSnd, SoundName)
 	local url = GithubSnd
 	if not isfile(SoundName .. ".mp3") then
@@ -116,7 +178,8 @@ local function GetGitSound(GithubSnd, SoundName)
 end
 
 -- Load Model Deer God
-local deer = game:GetObjects("rbxassetid://86055776714285")[1]
+local source = "rbxassetid://86055776714285"
+local deer = LoadModelFlexible(source, "DeerGod_Model")
 deer.Name = "DeerGodModel"
 deer.Parent = Workspace
 deer.PrimaryPart = deer:FindFirstChildWhichIsA("BasePart")
@@ -151,12 +214,75 @@ local function CleanupEntity()
 	end
 end
 
+local function GetNearbyDeerRooms()
+	local rooms = {}
+	local latestVal = ReplicatedStorage:FindFirstChild("GameData")
+		and ReplicatedStorage.GameData:FindFirstChild("LatestRoom")
+		and tonumber(ReplicatedStorage.GameData.LatestRoom.Value)
+	local currentVal = tonumber(player:GetAttribute("CurrentRoom"))
+	local centerIndex = latestVal or currentVal
+
+	if type(centerIndex) == "number" then
+		for idx = math.max(0, centerIndex - 2), centerIndex + 1 do
+			local room = Workspace.CurrentRooms:FindFirstChild(tostring(idx))
+			if room then
+				table.insert(rooms, room)
+			end
+		end
+	else
+		for _, room in ipairs(Workspace.CurrentRooms:GetChildren()) do
+			table.insert(rooms, room)
+		end
+	end
+
+	return rooms
+end
+
+local function IsDeerHiddenRetro()
+	if not character then return false end
+	if character:GetAttribute("Hiding") == true or player:GetAttribute("Hiding") == true then
+		return true
+	end
+	if not HumanoidRootPart or not HumanoidRootPart.Parent then
+		return false
+	end
+
+	for _, room in ipairs(GetNearbyDeerRooms()) do
+		for _, desc in ipairs(room:GetDescendants()) do
+			if desc:IsA("Model") then
+				local lower = desc.Name:lower()
+				if lower:find("wardrobe")
+					or lower:find("closet")
+					or lower:find("locker")
+					or lower:find("bed")
+					or lower:find("cabinet")
+					or lower:find("hide")
+				then
+					local ok, cf, size = pcall(desc.GetBoundingBox, desc)
+					if ok and cf and size then
+						local localPos = cf:PointToObjectSpace(HumanoidRootPart.Position)
+						local pad = 1.2
+						if math.abs(localPos.X) <= (size.X * 0.5 + pad)
+							and math.abs(localPos.Y) <= (size.Y * 0.5 + pad)
+							and math.abs(localPos.Z) <= (size.Z * 0.5 + pad)
+						then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return false
+end
+
 -- Kiểm tra tầm nhìn thẳng tới người chơi (raycast lọc vật cản)
 local function CanSeePlayer(maxRange)
 	if not ambush or not ambush.Parent or not HumanoidRootPart or not HumanoidRootPart.Parent then
 		return false
 	end
-	if character:GetAttribute("Hiding") then
+		if IsDeerHiddenRetro() then
 		return false
 	end
 
@@ -177,7 +303,7 @@ end
 
 -- Bắt đầu đuổi theo người chơi khi thấy trong tầm mắt
 local function StartChasePlayer()
-	if isChasingPlayer or isDeactivated or hit or isBanishing or character:GetAttribute("Hiding") then return end
+	if isChasingPlayer or isDeactivated or hit or isBanishing or IsDeerHiddenRetro() then return end
 	isChasingPlayer = true
 	hasEnteredChaseMode = true
 
@@ -193,7 +319,7 @@ local function StartChasePlayer()
 		end
 
 		-- Khi người chơi chui vào tủ (Hiding = true): ngừng đuổi và nhường lại cho luồng di chuyển qua phòng tiếp tục
-		if isBanishing or character:GetAttribute("Hiding") then
+		if isBanishing or IsDeerHiddenRetro() then
 			StopChaseConnection()
 			return
 		end
@@ -542,7 +668,7 @@ task.spawn(function()
 
 		if cast and cast.Instance and cast.Instance.Parent == character then
 			local _, onScreen = Workspace.CurrentCamera:WorldToScreenPoint(ambush.Position)
-			if onScreen and not character:GetAttribute("Hiding") then
+			if onScreen and not IsDeerHiddenRetro() then
 				local hum = character:FindFirstChildOfClass("Humanoid")
 				if hum then
 					hum:TakeDamage(8)
@@ -564,7 +690,7 @@ task.spawn(function()
 		local ray = Ray.new(origin, direction * hitbox)
 		local result = Workspace:Raycast(ray.Origin, ray.Direction)
 
-		if result and result.Instance and result.Instance.Parent == character and not character:GetAttribute("Hiding") then
+		if result and result.Instance and result.Instance.Parent == character and not IsDeerHiddenRetro() then
 			hit = true
 			CleanupEntity()
 
@@ -746,7 +872,7 @@ local room5 = rooms:FindFirstChild(value - 5)
 task.spawn(function()
 	while task.wait(0.25) do
 		if hit or isDeactivated or not ambush.Parent then break end
-		if isBanishing or isChasingPlayer or character:GetAttribute("Hiding") then continue end
+		if isBanishing or isChasingPlayer or IsDeerHiddenRetro() then continue end
 
 		if CanSeePlayer(65) then
 			StartChasePlayer()
@@ -779,7 +905,7 @@ local function MoveToCFrameAtSpeed(targetCFrame, moveSpeed)
 	currentTween:Play()
 
 	while currentTween and currentTween.PlaybackState == Enum.PlaybackState.Playing do
-		if hit or isDeactivated or isBanishing or (isChasingPlayer and not character:GetAttribute("Hiding")) then
+		if hit or isDeactivated or isBanishing or (isChasingPlayer and not IsDeerHiddenRetro()) then
 			pcall(function() currentTween:Cancel() end)
 			break
 		end
@@ -789,7 +915,7 @@ end
 
 task.spawn(function()
 	local function waitIfPaused()
-		while (isBanishing or (isChasingPlayer and not character:GetAttribute("Hiding"))) and not hit and not isDeactivated do
+		while (isBanishing or (isChasingPlayer and not IsDeerHiddenRetro())) and not hit and not isDeactivated do
 			task.wait(0.1)
 		end
 	end
@@ -806,7 +932,7 @@ task.spawn(function()
 			end
 
 			MoveToCFrameAtSpeed(goalCF, patrolSpeed)
-			if not (isBanishing or (isChasingPlayer and not character:GetAttribute("Hiding"))) and (ambush.Position - goalCF.Position).Magnitude <= 2.5 then
+			if not (isBanishing or (isChasingPlayer and not IsDeerHiddenRetro())) and (ambush.Position - goalCF.Position).Magnitude <= 2.5 then
 				return
 			end
 		end
@@ -830,7 +956,7 @@ task.spawn(function()
 			end
 
 			MoveToCFrameAtSpeed(exitCF, patrolSpeed)
-			if not (isBanishing or (isChasingPlayer and not character:GetAttribute("Hiding"))) and (ambush.Position - exitCF.Position).Magnitude <= 2.5 then
+			if not (isBanishing or (isChasingPlayer and not IsDeerHiddenRetro())) and (ambush.Position - exitCF.Position).Magnitude <= 2.5 then
 				break
 			end
 		end
