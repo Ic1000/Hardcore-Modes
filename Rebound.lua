@@ -618,6 +618,12 @@ local function MoveRebound(isFinalRebound)
 		movingSound:Play()
 	end)
 
+local function IsPlayerCrucified(char)
+	if LocalPlayer:GetAttribute("Crucified") == true then return true end
+	if char and char:GetAttribute("Crucified") == true then return true end
+	return false
+end
+
 	local gruh = workspace:WaitForChild("CurrentRooms")
 	local latestRoomVal = ReplicatedStorage.GameData.LatestRoom.Value
 
@@ -657,27 +663,33 @@ local function MoveRebound(isFinalRebound)
 		if not char or not hrp then return end
 
 		-- Đang núp trong tủ thì bỏ qua hoàn toàn kiểm tra raycast giết/rung mạnh
+		-- 1. Đang núp trong tủ thật thì bỏ qua hoàn toàn
 		if IsCharacterHidden(char, hrp) then return end
 
 		local dist = (entity.Position - hrp.Position).Magnitude
 
+		-- 2. Đang cầm Thánh Giá (Crucified == true) -> Ngừng gây sát thương và ăn Thánh Giá
 		if CrucifixSettings.Enabled
+			and IsPlayerCrucified(char)
 			and dist <= CrucifixSettings.Range
 			and not isJumpscaring
 			and HasLineOfSightToCharacter(entity.Position, char, CrucifixSettings.Range, s, entity)
 		then
-			local hasTool, tool = HasCrucifixEquipped()
-			if hasTool and tool then
-				if not CrucifixSettings.Resist then
-					isJumpscaring = true
-					if killCheckConnection then killCheckConnection:Disconnect() end
-				end
-				pcall(function() tool:Destroy() end)
-				task.spawn(function() CrucifixEntity(entity, s, StopActiveTween) end)
-				return
+			local _, tool = HasCrucifixEquipped()
+			if not CrucifixSettings.Resist then
+				isJumpscaring = true
+				if killCheckConnection then killCheckConnection:Disconnect() end
 			end
+			if tool then
+				pcall(function() tool:Destroy() end)
+			end
+			LocalPlayer:SetAttribute("Crucified", false)
+			char:SetAttribute("Crucified", false)
+			task.spawn(function() CrucifixEntity(entity, s, StopActiveTween) end)
+			return
 		end
 
+		-- 3. Rung camera & Jumpscare gây sát thương như bình thường
 		if dist <= 60 then
 			camShake:Start()
 			camShake:ShakeOnce(17, 6, 0.1, 1)
