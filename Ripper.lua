@@ -1,5 +1,5 @@
 -- ========================================================
---   RIPPER BLA STANDALONE (FAST RAYCAST DURING BREAK + NO DAMAGE CONFIG + CRUCIFIX 60)
+--   RIPPER BLA STANDALONE (FAST RAYCAST DURING BREAK + NO DAMAGE CONFIG + CRUCIFIX 60 + RETRO DOOR SAFE)
 -- ========================================================
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -11,7 +11,9 @@ local CollectionService = game:GetService("CollectionService")
 
 local LocalPlayer = Players.LocalPlayer
 local CurrentRooms = Workspace:WaitForChild("CurrentRooms")
-local LatestRoom = ReplicatedStorage:WaitForChild("GameData"):WaitForChild("LatestRoom")
+local GameData = ReplicatedStorage:WaitForChild("GameData")
+local LatestRoom = GameData:WaitForChild("LatestRoom")
+local FloorValue = GameData:FindFirstChild("Floor")
 local RemotesFolder = ReplicatedStorage:WaitForChild("RemotesFolder")
 local GameStats = ReplicatedStorage:WaitForChild("GameStats")
 
@@ -60,6 +62,24 @@ local blaTriggered = false
 local entityModel = nil
 local TriggerJumpscareSequence = nil
 local TryCrucifixIfInRange = nil
+
+-- Kiểm tra floor hiện tại có phải Retro hay không
+local function IsRetroFloor()
+	local floorObj = FloorValue or GameData:FindFirstChild("Floor")
+	if floorObj and floorObj:IsA("ValueBase") then
+		local valStr = string.lower(tostring(floorObj.Value or ""))
+		if string.find(valStr, "retro", 1, true) then
+			return true
+		end
+	end
+
+	local attrFloor = GameData:GetAttribute("Floor") or ReplicatedStorage:GetAttribute("Floor")
+	if attrFloor ~= nil and string.find(string.lower(tostring(attrFloor)), "retro", 1, true) then
+		return true
+	end
+
+	return false
+end
 
 -- ========================================================
 -- TIỆN ÍCH FILE, ASSET & ÂM THANH
@@ -877,7 +897,7 @@ local function MoveModelToCFrame(model, targetCF, moveSpeed)
 end
 
 -- ========================================================
--- PHÁ CỬA / ĐẬP CỬA (RunBla + BẮT NHANH KHI ĐANG PHÁ CỬA + ĂN THÁNH GIÁ)
+-- PHÁ CỬA / ĐẬP CỬA (RunBla + BẮT NHANH KHI ĐANG PHÁ CỬA + ĂN THÁNH GIÁ + RETRO SAFE)
 -- ========================================================
 local function FireClientOpenDoor()
 	local latestRoomModel = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
@@ -1029,6 +1049,21 @@ local function RunBla(model)
 			elapsed += task.wait(BREAK_RAYCAST_INTERVAL)
 		end
 
+		stopBreakWatcher()
+		if isJumpscaring or isBanished then return end
+		isPaused = true
+		FadeDestroy(model)
+
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildWhichIsA("Humanoid")
+		if hum and hum.Health > 0 then
+			GiveAchievement()
+		end
+		return
+	end
+
+	-- Nhánh 1B: Floor là Retro -> chạm cửa thường thì tan biến y chang cửa đóng (không phá cửa Retro)
+	if IsRetroFloor() then
 		stopBreakWatcher()
 		if isJumpscaring or isBanished then return end
 		isPaused = true
@@ -1200,7 +1235,7 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 	local part = targetPart or model:FindFirstChild("Ripe") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
 	if not part then return end
 
-		local hrpCheck = character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart or character:FindFirstChildWhichIsA("BasePart")
+	local hrpCheck = character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart or character:FindFirstChildWhichIsA("BasePart")
 	if IsPlayerHiddenRetro(character, hrpCheck) then
 		return
 	end
@@ -1394,20 +1429,19 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		sound.PlaybackSpeed = 0.6
 		sound.Parent = SoundService
 		sound:Play()
-		
-			pcall(function()
-		ReplicatedStorage.GameStats["Player_" .. LocalPlayer.Name].Total.DeathCause.Value = "Ripper"
-	end)
 
-				-- 2. Gửi bảng thông báo chết màu xanh dương chuẩn Guiding Light của Ripper (Cause = "Ripper")
-				local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
-				if remoteFolder and remoteFolder:FindFirstChild("DeathHint") then
-					firesignal(remoteFolder.DeathHint.OnClientEvent, {
-						"You died to Ripper...",
-						"Pay attention when doors slam or rooms shake...",
-						"Stay out of sight and don't let it spot you!"
-					}, "Blue")
-				end
+		pcall(function()
+			ReplicatedStorage.GameStats["Player_" .. LocalPlayer.Name].Total.DeathCause.Value = "Ripper"
+		end)
+
+		local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
+		if remoteFolder and remoteFolder:FindFirstChild("DeathHint") then
+			firesignal(remoteFolder.DeathHint.OnClientEvent, {
+				"You died to Ripper...",
+				"Pay attention when doors slam or rooms shake...",
+				"Stay out of sight and don't let it spot you!"
+			}, "Blue")
+		end
 
 		task.wait()
 		if not isBanished and hum then hum.Health = 0 end
@@ -1429,7 +1463,7 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 			GiveAchievement()
 		end
 	end)
-end		
+end
 
 -- ========================================================
 -- KHỞI CHẠY RIPPER ĐỘC LẬP
