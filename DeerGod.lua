@@ -110,7 +110,6 @@ local function LoadModelFlexible(source, cacheName)
 	local isUrl = source:match("^https?://") ~= nil
 
 	if isUrl then
-		-- Chuẩn hóa link blob GitHub sang raw nếu người dùng dán link /blob/
 		local rawUrl = source:gsub("^https://github%.com/([^/]+/[^/]+)/blob/(.+)$", "https://raw.githubusercontent.com/%1/%2")
 		if rawUrl:find("raw%.githubusercontent%.com") and not rawUrl:find("?") then
 			rawUrl = rawUrl .. "?raw=true"
@@ -180,9 +179,11 @@ end
 -- Load Model Deer God
 local source = "rbxassetid://86055776714285"
 local deer = LoadModelFlexible(source, "DeerGod_Model")
+if not deer then return end
 deer.Name = "DeerGodModel"
 deer.Parent = Workspace
 deer.PrimaryPart = deer:FindFirstChildWhichIsA("BasePart")
+if not deer.PrimaryPart then return end
 deer.PrimaryPart.Anchored = true
 deer.PrimaryPart.CanCollide = false
 local ambush = deer.PrimaryPart
@@ -195,7 +196,6 @@ local function StopChaseConnection()
 	end
 end
 
--- Hàm dọn dẹp an toàn ngắt sạch hiệu ứng khi Destroy
 local function CleanupEntity()
 	if isDeactivated then return end
 	isDeactivated = true
@@ -223,7 +223,7 @@ local function GetNearbyDeerRooms()
 	local centerIndex = latestVal or currentVal
 
 	if type(centerIndex) == "number" then
-		for idx = math.max(0, centerIndex - 2), centerIndex + 1 do
+		for idx = math.max(0, centerIndex - 5), centerIndex + 1 do
 			local room = Workspace.CurrentRooms:FindFirstChild(tostring(idx))
 			if room then
 				table.insert(rooms, room)
@@ -277,12 +277,11 @@ local function IsDeerHiddenRetro()
 	return false
 end
 
--- Kiểm tra tầm nhìn thẳng tới người chơi (raycast lọc vật cản)
 local function CanSeePlayer(maxRange)
 	if not ambush or not ambush.Parent or not HumanoidRootPart or not HumanoidRootPart.Parent then
 		return false
 	end
-		if IsDeerHiddenRetro() then
+	if IsDeerHiddenRetro() then
 		return false
 	end
 
@@ -301,7 +300,6 @@ local function CanSeePlayer(maxRange)
 	return result and result.Instance and result.Instance:IsDescendantOf(character) or false
 end
 
--- Bắt đầu đuổi theo người chơi khi thấy trong tầm mắt
 local function StartChasePlayer()
 	if isChasingPlayer or isDeactivated or hit or isBanishing or IsDeerHiddenRetro() then return end
 	isChasingPlayer = true
@@ -318,7 +316,6 @@ local function StartChasePlayer()
 			return
 		end
 
-		-- Khi người chơi chui vào tủ (Hiding = true): ngừng đuổi và nhường lại cho luồng di chuyển qua phòng tiếp tục
 		if isBanishing or IsDeerHiddenRetro() then
 			StopChaseConnection()
 			return
@@ -342,7 +339,6 @@ local function StartChasePlayer()
 	end)
 end
 
--- Full ảnh động cơ chế Thánh Giá fail
 local function PlayFailedCrucifixAnim()
 	if isBanishing or isDeactivated or hit or not ambush or not ambush.Parent then
 		return
@@ -561,19 +557,16 @@ local function PlayFailedCrucifixAnim()
 		task.wait(2)
 	end
 
-	-- Thánh giá fail xong: bật lại sát thương bình thường
 	crucifixFailed = true
 	isBanishing = false
 	lookDamageEnabled = true
 	damageEnabled = true
 
-	-- Trục xuất xong: thấy người chơi trong tầm mắt và không nấp trong tủ thì đuổi tiếp
 	if not isDeactivated and not hit and not character:GetAttribute("Hiding") and CanSeePlayer(120) then
 		StartChasePlayer()
 	end
 end
 
--- Theo dõi cầm Thánh Giá + Raycast vật cản để kích hoạt trục xuất fail
 task.spawn(function()
 	while task.wait(0.1) do
 		if isDeactivated or hit or crucifixFailed then break end
@@ -649,7 +642,6 @@ end)
 
 entity:Run()
 
--- Âm thanh Chase Sound
 local followed = GetGitSound("https://github.com/Tinkgy111/Bang/blob/main/followed.mp3?raw=true", "chase")
 followed.Parent = deer
 followed.Volume = 1
@@ -856,17 +848,25 @@ task.spawn(function()
 	end
 end)
 
--- Map Tracking Logic (Các phòng đằng sau)
+-- Map Tracking Logic (Đi từ phòng lùi sâu nhất phía sau lên phòng hiện tại và phòng kế tiếp)
 local rooms = Workspace.CurrentRooms
 local value = ReplicatedStorage.GameData.LatestRoom.Value
 
-local nextroom = rooms:FindFirstChild(value + 1)
-local room = rooms:FindFirstChild(value)
-local room1 = rooms:FindFirstChild(value - 1)
-local room2 = rooms:FindFirstChild(value - 2)
-local room3 = rooms:FindFirstChild(value - 3)
-local room4 = rooms:FindFirstChild(value - 4)
-local room5 = rooms:FindFirstChild(value - 5)
+local function GetRoomByIndex(idx)
+	if idx < 0 then return nil end
+	return rooms:FindFirstChild(tostring(idx)) or rooms:FindFirstChild(idx)
+end
+
+local function BuildRouteRooms(latestIdx)
+	local route = {}
+	for idx = latestIdx - 5, latestIdx + 1 do
+		local r = GetRoomByIndex(idx)
+		if r then
+			table.insert(route, { index = idx, model = r })
+		end
+	end
+	return route
+end
 
 -- Tracking Line of Sight: thấy người chơi và không ở trong tủ thì bật StartChasePlayer
 task.spawn(function()
@@ -880,14 +880,21 @@ task.spawn(function()
 	end
 end)
 
--- Set CFrame khởi tạo ở phòng đằng sau (room5)
-if room5 and room5:FindFirstChild("RoomEntrance") then
-	ambush.CFrame = room5.RoomEntrance.CFrame
-elseif room and room:FindFirstChild("RoomEntrance") then
-	ambush.CFrame = room.RoomEntrance.CFrame * CFrame.new(0, 0, 50)
+-- Tìm điểm xuất phát ở phòng xa nhất phía sau (giống room5 -> room4 -> ... -> room)
+local routeRooms = BuildRouteRooms(value)
+local spawnRoomEntry = routeRooms[1]
+
+if spawnRoomEntry and spawnRoomEntry.model:FindFirstChild("RoomEntrance") then
+	ambush.CFrame = spawnRoomEntry.model.RoomEntrance.CFrame
+elseif spawnRoomEntry and spawnRoomEntry.model.PrimaryPart then
+	ambush.CFrame = spawnRoomEntry.model.PrimaryPart.CFrame
+else
+	local currentRoom = GetRoomByIndex(value)
+	if currentRoom and currentRoom:FindFirstChild("RoomEntrance") then
+		ambush.CFrame = currentRoom.RoomEntrance.CFrame * CFrame.new(0, 0, 50)
+	end
 end
 
--- Di chuyển Deer God qua các phòng theo vận tốc ổn định (không phóng nhanh khi khoảng cách xa)
 local function MoveToCFrameAtSpeed(targetCFrame, moveSpeed)
 	if not ambush or not ambush.Parent or hit or isDeactivated then return end
 
@@ -938,13 +945,11 @@ task.spawn(function()
 		end
 	end
 
-	moveToRoom(room4)
-	moveToRoom(room3)
-	moveToRoom(room2)
-	moveToRoom(room1)
-	moveToRoom(room)
-	moveToRoom(nextroom)
+	for _, entry in ipairs(routeRooms) do
+		moveToRoom(entry.model)
+	end
 
+	local nextroom = GetRoomByIndex(value + 1)
 	if not hit and not isDeactivated and nextroom and nextroom:FindFirstChild("RoomExit") then
 		while not hit and not isDeactivated do
 			waitIfPaused()
@@ -962,7 +967,6 @@ task.spawn(function()
 		end
 	end
 
-	-- Chỉ cấp thành tựu & Destroy khi đi hết đường bình thường mà không hề vào chế độ đuổi/chạm
 	if not hit and not isDeactivated and not hasEnteredChaseMode then
 		GiveDeerGodAchievement()
 		CleanupEntity()
