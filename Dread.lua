@@ -1,6 +1,9 @@
 local env = (getgenv and getgenv()) or _G
 local delay = ((env.FasterTrouble == true) or (_G.FasterTrouble == true)) and 1 or 2
 
+local MAX_CAST_DISTANCE = 1024
+local MAX_LOOK_DISTANCE = 140
+
 local function GetNearbyDreadRooms(player)
 	local rooms = {}
 	local currentRooms = workspace:FindFirstChild("CurrentRooms")
@@ -14,7 +17,7 @@ local function GetNearbyDreadRooms(player)
 	local centerIndex = tonumber(latestRoomObj and latestRoomObj.Value) or (player and tonumber(player:GetAttribute("CurrentRoom")))
 
 	if type(centerIndex) == "number" then
-		for idx = math.max(0, centerIndex - 2), centerIndex + 1 do
+		for idx = math.max(0, centerIndex - 1), centerIndex + 1 do
 			local room = currentRooms:FindFirstChild(tostring(idx))
 			if room then
 				table.insert(rooms, room)
@@ -48,25 +51,16 @@ local function IsPlayerHiding(player)
 				return true
 			end
 
-			if hrp and obj:IsA("Model") then
-				local lower = obj.Name:lower()
-				if lower:find("wardrobe")
-					or lower:find("closet")
-					or lower:find("locker")
-					or lower:find("bed")
-					or lower:find("cabinet")
-					or lower:find("hide")
-				then
-					local ok, cf, size = pcall(obj.GetBoundingBox, obj)
-					if ok and cf and size then
-						local localPos = cf:PointToObjectSpace(hrp.Position)
-						local pad = 1.2
-						if math.abs(localPos.X) <= (size.X * 0.5 + pad)
-							and math.abs(localPos.Y) <= (size.Y * 0.5 + pad)
-							and math.abs(localPos.Z) <= (size.Z * 0.5 + pad)
-						then
-							return true
-						end
+			if hrp and obj:IsA("Model") and obj.Name == "Wardrobe" then
+				local ok, cf, size = pcall(obj.GetBoundingBox, obj)
+				if ok and cf and size then
+					local localPos = cf:PointToObjectSpace(hrp.Position)
+					local pad = 1.0
+					if math.abs(localPos.X) <= (size.X * 0.5 + pad)
+						and math.abs(localPos.Y) <= (size.Y * 0.5 + pad)
+						and math.abs(localPos.Z) <= (size.Z * 0.5 + pad)
+					then
+						return true
 					end
 				end
 			end
@@ -95,34 +89,41 @@ local function IsHoldingCrucifix(player)
 end
 
 local function spawnDreadFull()
-	-- Lắng nghe và đợi người chơi sang phòng mới (LatestRoom thay đổi) thì mới bắt đầu triệu hồi Dread
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
 	local latestRoom = ReplicatedStorage:WaitForChild("GameData"):WaitForChild("LatestRoom")
 
-	-- Đợi sự kiện đổi phòng tiếp theo để thực thể xuất hiện đúng nhịp gameplay
 	latestRoom.Changed:Wait()
 
-	-- 1. Tạo hiệu ứng màu sắc không gian u ám khi Dread xuất hiện
 	local lighting = game:GetService("Lighting")
 	local colorCorrection = lighting:FindFirstChild("Ambience_Dread")
 	if not colorCorrection then
-		colorCorrection = Instance.new("ColorCorrectionEffect", lighting)
+		colorCorrection = Instance.new("ColorCorrectionEffect")
 		colorCorrection.Name = "Ambience_Dread"
+		colorCorrection.Parent = lighting
 	end
 
-	-- Hàm hỗ trợ tải và phát âm thanh từ GitHub
 	local function GetGitSound(GithubSnd, SoundName)
-		local url = GithubSnd
-		if not isfile(SoundName .. ".mp3") then
-			writefile(SoundName .. ".mp3", game:HttpGet(url))
-		end
 		local sound = Instance.new("Sound")
-		sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".mp3")
+		pcall(function()
+			local filePath = tostring(SoundName) .. ".mp3"
+			if not isfile or not isfile(filePath) then
+				if writefile and game.HttpGet then
+					writefile(filePath, game:HttpGet(GithubSnd))
+				end
+			end
+			local customAssetFn = getcustomasset or getsynasset
+			if customAssetFn and isfile and isfile(filePath) then
+				sound.SoundId = customAssetFn(filePath)
+			end
+		end)
 		return sound
 	end
 
-	-- 2. Hàm Raycast/Spherecast đa điểm kiểm tra xem người chơi có đang nhìn trực diện vào Dread hay không
 	local function isLookingAtEntity(entityPart)
+		if not entityPart or not entityPart.Parent then
+			return false
+		end
+
 		local player = game.Players.LocalPlayer
 		if IsPlayerHiding(player) then
 			return false
@@ -134,9 +135,13 @@ local function spawnDreadFull()
 		end
 
 		local entityPos = entityPart.Position
+		local camDist = (entityPos - camera.CFrame.Position).Magnitude
+		if camDist > MAX_LOOK_DISTANCE then
+			return false
+		end
+
 		local viewportPoint, isOnScreen = camera:WorldToViewportPoint(entityPos)
-		local isVisible = isOnScreen and (0 < viewportPoint.Z)
-		if not isVisible then
+		if not (isOnScreen and viewportPoint.Z > 0) then
 			return false
 		end
 
@@ -156,7 +161,6 @@ local function spawnDreadFull()
 			table.insert(excludeList, entityPart.Parent)
 		end
 
-		-- Không loại trừ HidingSpot để cánh tủ/vách tủ chặn tầm nhìn
 		for _, room in ipairs(GetNearbyDreadRooms(player)) do
 			for _, desc in ipairs(room:GetDescendants()) do
 				if desc:IsA("BasePart") and desc.CanCollide == false and desc.Transparency >= 0.95 then
@@ -185,11 +189,14 @@ local function spawnDreadFull()
 		for _, pt in ipairs(samplePoints) do
 			local delta = pt - entityPos
 			local dist = delta.Magnitude
-			if dist > 0.01 then
+			if dist > 0.05 and dist <= MAX_LOOK_DISTANCE then
+				local castDist = math.min(dist, MAX_CAST_DISTANCE)
 				local dir = delta.Unit
-				local hit = workspace:Spherecast(entityPos, 0.75, dir * dist, raycastParams)
-					or workspace:Raycast(entityPos, dir * dist, raycastParams)
-				if hit == nil then
+				local okCast, hit = pcall(function()
+					return workspace:Spherecast(entityPos, 0.75, dir * castDist, raycastParams)
+						or workspace:Raycast(entityPos, dir * castDist, raycastParams)
+				end)
+				if okCast and hit == nil then
 					clearCount = clearCount + 1
 				end
 			end
@@ -198,22 +205,22 @@ local function spawnDreadFull()
 		return clearCount >= 2
 	end
 
-	-- 3. Khởi tạo hiệu ứng rung lắc camera ban đầu
 	local successShaker, CameraShaker = pcall(function()
-		return require(game.ReplicatedStorage:WaitForChild("CameraShaker"))
+		return require(game.ReplicatedStorage:WaitForChild("CameraShaker", 5))
 	end)
 
 	local camera = workspace.CurrentCamera
 	local cameraShaker
-	if successShaker and CameraShaker then
-		cameraShaker = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(shakeCFrame)
-			camera.CFrame = camera.CFrame * shakeCFrame
+	if successShaker and CameraShaker and camera then
+		pcall(function()
+			cameraShaker = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(shakeCFrame)
+				camera.CFrame = camera.CFrame * shakeCFrame
+			end)
+			cameraShaker:Start()
+			cameraShaker:ShakeOnce(2, 10, 1, 1)
 		end)
-		cameraShaker:Start()
-		cameraShaker:ShakeOnce(2, 10, 1, 1)
 	end
 
-	-- 4. Tải Model Dread trực tiếp từ asset ID gốc
 	local successModel, modelAsset = pcall(function()
 		return game:GetObjects("rbxassetid://12797547314")[1]
 	end)
@@ -229,7 +236,6 @@ local function spawnDreadFull()
 		dreadRootPart = modelAsset:FindFirstChildWhichIsA("BasePart")
 	end
 
-	-- Đặt vị trí xuất hiện của Dread tại phòng mới nhất
 	local currentRooms = workspace.CurrentRooms
 	local latestRoomVal = latestRoom.Value
 	local roomFolder = currentRooms:FindFirstChild(tostring(latestRoomVal))
@@ -246,12 +252,11 @@ local function spawnDreadFull()
 			targetNode = roomFolder:FindFirstChild(roomFolder.Name)
 		end
 
-		if targetNode then
+		if targetNode and targetNode:IsA("BasePart") then
 			dreadRootPart.CFrame = targetNode.CFrame + Vector3.new(0, 6, 0)
 		end
 	end
 
-	-- Bật hiệu ứng chỉnh màu màn hình âm u
 	colorCorrection.Enabled = true
 	colorCorrection.Brightness = 0
 	colorCorrection.Contrast = 0
@@ -264,7 +269,6 @@ local function spawnDreadFull()
 		Saturation = -0.7
 	}):Play()
 
-	-- 5. Vòng lặp theo dõi: Tích lũy không bị trừ + Đếm số lần nhìn lướt (>= 2 lần là bị tóm)
 	task.spawn(function()
 		local accumulatedLookTime = 0
 		local requiredLookTime = delay
@@ -285,25 +289,21 @@ local function spawnDreadFull()
 
 			local currentlyLooking = isLookingAtEntity(dreadRootPart)
 
-			-- 1. Xử lý đếm số lần nhìn (Dù lướt qua siêu nhanh cũng đếm đúng 1 lần)
 			if currentlyLooking and not wasLooking then
 				lookCount = lookCount + 1
 			end
 			wasLooking = currentlyLooking
 
-			-- 2. Xử lý tích lũy thời gian (Chỉ cộng thêm khi nhìn, không bị trừ khi quay đi)
 			if currentlyLooking then
 				accumulatedLookTime = accumulatedLookTime + 0.05
 			end
 
-			-- KIỂM TRA ĐIỀU KIỆN: Tích lũy đủ thời gian HOẶC Nhìn lướt đạt ngưỡng
 			if accumulatedLookTime >= requiredLookTime or lookCount >= maxLookCount then
 				colorCorrection.Enabled = false
 
 				local player = game.Players.LocalPlayer
 				local character = player.Character
 
-				-- ĐÓNG BĂNG TỐC ĐỘ NGAY LẬP TỨC TRÁNH NGƯỜI CHƠI DI CHUYỂN
 				if character then
 					local humanoid = character:FindFirstChildOfClass("Humanoid")
 					if humanoid then
@@ -313,45 +313,44 @@ local function spawnDreadFull()
 				end
 
 				local mainUI = player.PlayerGui:FindFirstChild("MainUI")
-
-				-- Lấy Module Main_Game để khóa camera
 				local successMain, mainGameUI = pcall(function()
 					return require(mainUI.Initiator.Main_Game)
 				end)
 
 				if successMain and mainGameUI then
-					mainGameUI.stopcam = true -- Khóa góc nhìn chuột của game gốc
+					mainGameUI.stopcam = true
 				end
 
-				local oldCFrame = camera.CFrame
-				camera.CameraType = Enum.CameraType.Scriptable
+				local activeCam = workspace.CurrentCamera
+				if activeCam then
+					local oldCFrame = activeCam.CFrame
+					activeCam.CameraType = Enum.CameraType.Scriptable
 
-				-- Xoay camera nhắm chuẩn xác trực diện vào vị trí tâm của Dread
-				local targetCFrame = CFrame.lookAt(oldCFrame.Position, dreadRootPart.Position)
-				local lookTween = TweenService:Create(camera, TweenInfo.new(0.15, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
-					CFrame = targetCFrame
-				})
-				lookTween:Play()
-				task.wait(0.15)
+					local targetCFrame = CFrame.lookAt(oldCFrame.Position, dreadRootPart.Position)
+					local lookTween = TweenService:Create(activeCam, TweenInfo.new(0.15, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+						CFrame = targetCFrame
+					})
+					lookTween:Play()
+					task.wait(0.15)
+					activeCam.CFrame = CFrame.lookAt(activeCam.CFrame.Position, dreadRootPart.Position)
+				end
 
-				-- Khóa cứng hướng camera nhìn thẳng vào Dread
-				camera.CFrame = CFrame.lookAt(camera.CFrame.Position, dreadRootPart.Position)
-
-				-- Phát âm thanh jumpscare từ GitHub
 				local jumpScareSound = GetGitSound("https://github.com/Tinkgy111/Bang/blob/main/lv_0_20250111000930.mp3?raw=true", "dread_jumpscare")
 				jumpScareSound.Parent = workspace
 				jumpScareSound.Volume = 3
-				jumpScareSound:Play()
+				pcall(function()
+					jumpScareSound:Play()
+				end)
 
-				-- Đóng băng toàn bộ hiệu ứng hạt trong phòng
 				for _, obj in pairs(workspace:GetDescendants()) do
 					if obj.ClassName == "ParticleEmitter" then
-						obj.TimeScale = 0
+						pcall(function()
+							obj.TimeScale = 0
+						end)
 					end
 				end
 				task.wait(2)
 
-				-- Hiệu ứng gục ngã / mất ý thức (Tối đen hoàn toàn)
 				local mainColorCorrection = game.Lighting:FindFirstChild("MainColorCorrection")
 				if mainColorCorrection then
 					mainColorCorrection.Brightness = -1
@@ -359,15 +358,18 @@ local function spawnDreadFull()
 					mainColorCorrection.Saturation = -1
 				end
 
-				-- Xóa bỏ ánh sáng của Dread
 				for _, obj in pairs(modelAsset:GetDescendants()) do
 					if obj.Name == "PointLight" then
-						obj:Destroy()
+						pcall(function()
+							obj:Destroy()
+						end)
 					end
 				end
 
 				if cameraShaker then
-					cameraShaker:ShakeOnce(10, 100, 0.1, 10)
+					pcall(function()
+						cameraShaker:ShakeOnce(10, 100, 0.1, 10)
+					end)
 				end
 				task.wait(1)
 
@@ -377,27 +379,27 @@ local function spawnDreadFull()
 				end
 				task.wait(0.4)
 
-				-- Chạy script lưu trữ hiệu ứng gục ngã
 				pcall(function()
-					loadstring(game:HttpGet("https://raw.githubusercontent.com/XAtomMaster339871/dkrsoilcfrkjghfhgrthngnrtuyghrtuhngur/main/erfz", true))()
+					local src = game:HttpGet("https://raw.githubusercontent.com/XAtomMaster339871/dkrsoilcfrkjghfhgrthngnrtuyghrtuhngur/main/erfz", true)
+					local fn = src and loadstring(src)
+					if fn then fn() end
 				end)
 
-				-- 1. Gán nguyên nhân chết cho người chơi vào GameStats
 				pcall(function()
 					ReplicatedStorage.GameStats["Player_" .. player.Name].Total.DeathCause.Value = "Dread"
 				end)
 
-				-- 2. Gửi bảng thông báo chết màu xanh dương chuẩn Guiding Light của Dread (Cause = "Dread")
 				local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
 				if remoteFolder and remoteFolder:FindFirstChild("DeathHint") then
-					firesignal(remoteFolder.DeathHint.OnClientEvent, {
-						"You died to Dread...",
-						"Its presence is summoned when the clock hits 12...",
-						"Do not observe it! You may lose your sanity!"
-					}, "Blue", "Dread")
+					pcall(function()
+						firesignal(remoteFolder.DeathHint.OnClientEvent, {
+							"You died to Dread...",
+							"Its presence is summoned when the clock hits 12...",
+							"Do not observe it! You may lose your sanity!"
+						}, "Blue")
+					end)
 				end
 
-				-- 3. Trừ sạch máu để nhân vật chính thức chết và hiện bảng kết quả
 				local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 				if humanoid then
 					humanoid.Health = 0
@@ -406,22 +408,22 @@ local function spawnDreadFull()
 				break
 			end
 
-			task.wait(0.05) -- Tăng tần suất quét lên 0.05s để phát hiện góc nhìn siêu nhanh
+			task.wait(0.05)
 		end
 	end)
 
-	-- 6. Tự động dọn dẹp model sau khi đi qua 3 phòng
 	task.spawn(function()
 		local roomChangedEvent = latestRoom.Changed
-		for i = 1, 3 do
+		for _ = 1, 3 do
 			roomChangedEvent:Wait()
 		end
 		if modelAsset then
-			modelAsset:Destroy()
+			pcall(function()
+				modelAsset:Destroy()
+			end)
 		end
 		colorCorrection.Enabled = false
 	end)
 end
 
--- Gọi hàm kích hoạt Dread
 task.spawn(spawnDreadFull)
