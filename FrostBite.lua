@@ -8,6 +8,8 @@ local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local Debris = game:GetService("Debris")
 local RunService = game:GetService("RunService")
+local workspace = game:GetService("Workspace")
+local SoundService = game:GetService("SoundService")
 
 local speed
 if getgenv().FasterTrouble then 
@@ -61,9 +63,9 @@ local s = objects[1]
 s.Name = "Frostbite"
 s.Parent = workspace
 
-local entity = s:FindFirstChildWhichIsA("BasePart") or s:FindFirstChild("Part") or s
+local entity = s:FindFirstChild("FrostyNew") or s:FindFirstChildWhichIsA("BasePart")
 if not entity then
-	warn("Không tìm thấy BasePart trong Entity!")
+	warn("Không tìm thấy Frosty Hoặc BasePart trong Entity!")
 	s:Destroy()
 	return
 end
@@ -115,6 +117,22 @@ if entity:FindFirstChild("Part") then
 	entity.Part.CFrame = entity.CFrame
 end
 
+local camera = workspace.CurrentCamera
+local cameraShaker
+local okShaker, CameraShaker = pcall(function()
+	return require(ReplicatedStorage:WaitForChild("CameraShaker", 5))
+end)
+if okShaker and CameraShaker and camera then
+	pcall(function()
+		cameraShaker = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(shakeCF)
+			if workspace.CurrentCamera then
+				workspace.CurrentCamera.CFrame = workspace.CurrentCamera.CFrame * shakeCF
+			end
+		end)
+		cameraShaker:Start()
+	end)
+end
+
 -- ========================================================
 -- HIỆU ỨNG PHÒNG XANH & ÁNH SÁNG BAN ĐẦU
 -- ========================================================
@@ -157,32 +175,34 @@ TweenService:Create(frost, TweenInfo.new(10), {
 	Contrast = 0.1
 }):Play()
 
-local attachment = entity:FindFirstChild("Attachment") or s:FindFirstChild("Attachment", true)
+local partEmitter = s:FindFirstChild("Part") and s.Part:FindFirstChild("ParticleEmitter")
+local attachment = entity:FindFirstChild("Attachment")
+
 if attachment then
-	for _, v in ipairs({"face", "Heylois", "BlackTrai2l", "smoker", "BlackTrai3l"}) do
-		local child = attachment:FindFirstChild(v)
-		if child then child.Enabled = false end
+	for _, name in ipairs({ "face", "BlackTrail", "Heylois" }) do
+		if attachment:FindFirstChild(name) then attachment[name].Enabled = false end
+	end
+	for _, name in ipairs({ "smoke", "BlackTrai3l", "BlackTrai2l" }) do
+		if attachment:FindFirstChild(name) then attachment[name].Enabled = true end
 	end
 end
 
-local hitbox = 80
+local introShake
+if cameraShaker then
+	introShake = cameraShaker:StartShake(3.6, 55, 5)
+end
+
+local hitbox = 15
+local lastNearShake = 0
 local shakeConnection
 shakeConnection = RunService.Heartbeat:Connect(function()
 	local chr = plr.Character
-	if chr and chr:FindFirstChild("HumanoidRootPart") and s and s.PrimaryPart then
+	if chr and chr:FindFirstChild("HumanoidRootPart") and s and s.PrimaryPart and cameraShaker then
 		local distance = (s.PrimaryPart.Position - chr.HumanoidRootPart.Position).Magnitude
-		if distance <= hitbox then
+		if distance <= hitbox and (os.clock() - lastNearShake) >= 0.4 then
+			lastNearShake = os.clock()
 			pcall(function()
-				local camShakerMod = ReplicatedStorage:FindFirstChild("CameraShaker", true)
-				if camShakerMod then
-					local CameraShaker = require(camShakerMod)
-					local camera = workspace.CurrentCamera
-					local camShake = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(shakeCf)
-						camera.CFrame = camera.CFrame * shakeCf
-					end)
-					camShake:Start()
-					camShake:ShakeOnce(9, 8, 0.1, 2, 1, 6)
-				end
+				cameraShaker:ShakeOnce(9, 8, 0.1, 2, 1, 6)
 			end)
 		end
 	end
@@ -191,12 +211,20 @@ end)
 -- THỜI GIAN ĐỢI XUẤT HIỆN HOÀN TOÀN (8 GIÂY)
 task.wait(speed)
 
+if introShake then
+	introShake:StartFadeOut(2.5)
+end
+
 s:SetAttribute("FullySpawned", true)
 
+local freezeShake
+if cameraShaker then
+	freezeShake = cameraShaker:StartShake(2, 55, 25, nil, Vector3.new(5, 5, 5))
+end
+
 if attachment then
-	for _, v in ipairs({"face", "Heylois", "BlackTrai2l", "smoker", "BlackTrai3l"}) do
-		local child = attachment:FindFirstChild(v)
-		if child then child.Enabled = true end
+	for _, name in ipairs({ "face", "BlackTrail", "Heylois", "smoke", "BlackTrai3l", "BlackTrai2l" }) do
+		if attachment:FindFirstChild(name) then attachment[name].Enabled = true end
 	end
 end
 
@@ -290,10 +318,45 @@ activeSound.Looped = true
 activeSound.Parent = entity
 activeSound:Play()
 
+local function HasActiveCandle(tool)
+	if not tool or not tool:IsA("Tool") then return false end
+	local name = tool.Name:lower()
+	if not name:find("candle") then return false end
+
+	if tool:GetAttribute("IsOn") == true
+		or tool:GetAttribute("Lit") == true
+		or tool:GetAttribute("Enabled") == true
+		or tool:GetAttribute("Active") == true
+	then
+		return true
+	end
+
+	local attachOn = tool:FindFirstChild("AttachOn", true)
+	if attachOn then
+		for _, desc in ipairs(attachOn:GetDescendants()) do
+			if (desc:IsA("ParticleEmitter") or desc:IsA("Light")) and desc.Enabled then
+				return true
+			end
+		end
+	end
+
+	for _, desc in ipairs(tool:GetDescendants()) do
+		if (desc:IsA("ParticleEmitter") or desc:IsA("Light")) and desc.Enabled then
+			return true
+		end
+	end
+
+	return false
+end
+
 local function IsLighterActive(character)
-	if not character then return end
+	if not character then return false end
 	for _, child in ipairs(character:GetChildren()) do
 		if child:IsA("Tool") then
+			if HasActiveCandle(child) then
+				return true
+			end
+
 			local name = child.Name:lower()
 			if name:find("lighter") or name:find("seek") or name:find("match") or name:find("torch") then
 				if child:GetAttribute("IsOn") == true or child:GetAttribute("Lit") == true or child:GetAttribute("Enabled") == true or child:GetAttribute("Active") == true then
@@ -351,10 +414,15 @@ local function TriggerCrucifixBanish(tool)
 
 	-- NGAY LẬP TỨC NGỪNG GÂY DAMAGE VÀ RUNG
 	active = false
+	if introShake then
+		pcall(function() introShake:StartFadeOut(1) end)
+	end
 	if shakeConnection then
 		shakeConnection:Disconnect()
 		shakeConnection = nil
 	end
+	
+	if freezeShake then pcall(function() freezeShake:StartFadeOut(15) end) end
 
 	-- Tắt toàn bộ âm thanh hoạt động / ambient của thực thể
 	pcall(function()
@@ -840,10 +908,16 @@ local function Cleanup()
 	cleanedUp = true
 	active = false
 
+	if introShake then
+		pcall(function() introShake:StartFadeOut(1) end)
+	end
+	
 	if shakeConnection then
 		shakeConnection:Disconnect()
 		shakeConnection = nil
 	end
+	
+	if freezeShake then pcall(function() freezeShake:StartFadeOut(15) end) end
 
 	if diedConn then diedConn:Disconnect() end
 
@@ -864,46 +938,61 @@ local function Cleanup()
 		end)
 	end
 
-	pcall(function()
-		if attachment then
-			for _, v in ipairs({"face", "Heylois", "BlackTrai2l", "smoker", "BlackTrai3l"}) do
-				local child = attachment:FindFirstChild(v)
-				if child then child.Enabled = false end
-			end
-		end
-	end)
-
-	pcall(function()
-		local frostbiteModel = s:FindFirstChild("Frostbite") or s
-		if frostbiteModel then
-			local frostyNew = frostbiteModel:FindFirstChild("FrostyNew") or frostbiteModel
-			if frostyNew then
-				local frostPart = frostyNew:FindFirstChild("part") or frostyNew
-				for _, particle in ipairs(frostPart:GetDescendants()) do
-					if particle:IsA("ParticleEmitter") then
-						particle.Enabled = false
-					end
-				end
-			end
-		end
-	end)
-
+	local des
 	pcall(function()
 		if entity and entity.Parent and not s:GetAttribute("BeingBanished") then
 			if entity:FindFirstChild("Ambience") then entity.Ambience:Stop() end
 			if entity:FindFirstChild("AmbienceFar") then entity.AmbienceFar:Stop() end
 			if entity:FindFirstChild("Frostbite_ActiveSound") then entity.Frostbite_ActiveSound:Stop() end
+			if freezeShake then freezeShake:StartFadeOut(15) end
+			if introShake then introShake:StartFadeOut(1) end
 
-			local des = Instance.new("Sound")
+			des = Instance.new("Sound")
 			des.SoundId = "rbxassetid://111715441853991"
 			des.Looped = false
 			des.Volume = 0.8
-			des.Parent = workspace
+			des.Parent = SoundService
 			des:Play()
 
 			Debris:AddItem(des, 6)
 		end
 	end)
+
+		pcall(function()
+		if attachment then
+			for _, name in ipairs({ "face", "BlackTrail", "Heylois" }) do
+				if attachment:FindFirstChild(name) then attachment[name].Enabled = false end
+			end
+		end
+	end)
+
+	pcall(function()
+		if partEmitter then
+			partEmitter.Enabled = false
+		end
+		local frostPart = entity:FindFirstChild("Part") or entity:FindFirstChild("part")
+		if frostPart then
+			for _, particle in ipairs(frostPart:GetDescendants()) do
+				if particle:IsA("ParticleEmitter") then
+					particle.Enabled = false
+				end
+			end
+		end
+	end)
+
+		if des.IsLoaded then
+			des.Ended:Wait()
+		else
+			task.wait(3)
+		end
+
+	if attachment then
+		for _, name in ipairs({ "BlackTrai3l", "BlackTrai2l", "smoke" }) do
+			if attachment:FindFirstChild(name) then attachment[name].Enabled = false end
+		end
+	end
+
+	task.wait(2)
 
 	pcall(function()
 		if s and s.Parent then s:Destroy() end
@@ -913,7 +1002,7 @@ local function Cleanup()
 	task.spawn(MeltIceRoom)
 
 	if frost then
-		local tweenOut = TweenService:Create(frost, TweenInfo.new(3), {
+		local tweenOut = TweenService:Create(frost, TweenInfo.new(7), {
 			TintColor = Color3.fromRGB(255, 255, 255),
 			Saturation = 0,
 			Contrast = 0
