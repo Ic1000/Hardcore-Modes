@@ -177,7 +177,7 @@ local function GetGitSound(GithubSnd, SoundName)
 end
 
 -- Load Model Deer God
-local source = "rbxassetid://86055776714285"
+local source = "rbxassetid://12262883448"
 local deer = LoadModelFlexible(source, "DeerGod_Model")
 if not deer then return end
 deer.Name = "DeerGodModel"
