@@ -757,7 +757,7 @@ end
 				if not isBanished and not IsCharacterHidden(char, hrp) then
 					local hum = char:FindFirstChildWhichIsA("Humanoid")
 					if hum then
-						hum.Health = 100
+						hum.Health = 0
 					end
 
 					pcall(function()
