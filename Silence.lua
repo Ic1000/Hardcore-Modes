@@ -79,7 +79,7 @@ end
 local entity = spawner.Create({
 	Entity = {
 		Name = "Silence",
-		Asset = "rbxassetid://11535812658",
+		Asset = "rbxassetid://12797525404",
 		HeightOffset = 0
 	},
 	Lights = {
