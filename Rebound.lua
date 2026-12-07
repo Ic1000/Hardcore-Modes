@@ -790,17 +790,17 @@ end
 	end)
 
 	local function MoveAlongCFrame(targetCF)
-		if isBanished or isJumpscaring or not entity or not entity.Parent then return false end
+		if isBanished or not entity or not entity.Parent then return false end
 		activeTween = TweenService:Create(entity, TweenInfo.new(speed, Enum.EasingStyle.Sine), { CFrame = targetCF })
 		activeTween:Play()
 		activeTween.Completed:Wait()
 		activeTween = nil
-		return not isBanished and not isJumpscaring
+		return not isBanished
 	end
 
 	if directionType == "ExitToEntrance" then
 		for i = latestRoomVal, 1, -1 do
-			if isBanished or isJumpscaring then return false end
+			if isBanished then return false end
 			local room = gruh:FindFirstChild(i)
 			if room and room:FindFirstChild("RoomEntrance") then
 				if not MoveAlongCFrame(room.RoomEntrance.CFrame) then return false end
@@ -808,7 +808,7 @@ end
 		end
 	else
 		for i = 1, latestRoomVal + 1 do
-			if isBanished or isJumpscaring then return false end
+			if isBanished then return false end
 			local room = gruh:FindFirstChild(i)
 			if room and room:FindFirstChild("RoomExit") then
 				if not MoveAlongCFrame(room.RoomExit.CFrame) then return false end
@@ -817,7 +817,7 @@ end
 	end
 
 	if killCheckConnection then killCheckConnection:Disconnect() end
-	if isBanished or isJumpscaring then return false end
+	if isBanished then return false end
 
 	if entity and entity:IsA("BasePart") then
 		entity.Anchored = false
