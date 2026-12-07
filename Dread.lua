@@ -1,6 +1,10 @@
 local env = (getgenv and getgenv()) or _G
 local delay = ((env.FasterTrouble == true) or (_G.FasterTrouble == true)) and 1 or 2
 
+if _G.DreadAchivement == nil then
+	_G.DreadAchivement = false
+end
+
 local MAX_CAST_DISTANCE = 1024
 local MAX_LOOK_DISTANCE = 140
 
@@ -269,36 +273,31 @@ local function spawnDreadFull()
 		Saturation = -0.7
 	}):Play()
 
+	local dreadKilledPlayer = false
+
 	task.spawn(function()
 		local accumulatedLookTime = 0
 		local requiredLookTime = delay
-
-		local lookCount = 0
-		local maxLookCount = delay
-		local wasLooking = false
 
 		while modelAsset.Parent and dreadRootPart and dreadRootPart.Parent do
 			local localPlayer = game.Players.LocalPlayer
 			local isSafe = IsPlayerHiding(localPlayer) or IsHoldingCrucifix(localPlayer)
 
 			if isSafe then
-				wasLooking = false
+				accumulatedLookTime = 0
 				task.wait(0.05)
 				continue
 			end
 
 			local currentlyLooking = isLookingAtEntity(dreadRootPart)
-
-			if currentlyLooking and not wasLooking then
-				lookCount = lookCount + 1
-			end
-			wasLooking = currentlyLooking
-
 			if currentlyLooking then
 				accumulatedLookTime = accumulatedLookTime + 0.05
+			else
+				accumulatedLookTime = 0
 			end
 
-			if accumulatedLookTime >= requiredLookTime or lookCount >= maxLookCount then
+			if accumulatedLookTime >= requiredLookTime then
+				dreadKilledPlayer = true
 				colorCorrection.Enabled = false
 
 				local player = game.Players.LocalPlayer
@@ -422,6 +421,22 @@ local function spawnDreadFull()
 				modelAsset:Destroy()
 			end)
 		end
+
+		if not dreadKilledPlayer and _G.DreadAchivement ~= true then
+			_G.DreadAchivement = true
+			pcall(function()
+				local achievementGiver = loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Custom%20Achievements/Source.lua"))()
+				if achievementGiver then
+					achievementGiver({
+						Title = "",
+						Desc = "",
+						Reason = "Survive Dread",
+						Image = "rbxassetid://16783195303"
+					})
+				end
+			end)
+		end
+
 		colorCorrection.Enabled = false
 	end)
 end
