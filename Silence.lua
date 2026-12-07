@@ -2,6 +2,7 @@ local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local BadgeService = game:GetService("BadgeService")
 
 local LocalPlayer = Players.LocalPlayer
 local CurrentRooms = Workspace:WaitForChild("CurrentRooms")
@@ -14,6 +15,173 @@ local spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/Regul
 
 --- Modifier Support
 local speed = getgenv().FasterTrouble and 50 or 25
+
+---====== Achievement Helper ======---
+
+local function GetAchievementsHolder()
+	local playerGui = LocalPlayer:WaitForChild("PlayerGui", 10)
+	if not playerGui then return nil end
+
+	local mainUI = playerGui:FindFirstChild("MainUI")
+	if mainUI and mainUI:FindFirstChild("AchievementsHolder") then
+		return mainUI.AchievementsHolder
+	end
+
+	local globalUI = playerGui:FindFirstChild("GlobalUI")
+	if globalUI and globalUI:FindFirstChild("AchievementsHolder") then
+		return globalUI.AchievementsHolder
+	end
+
+	return playerGui:FindFirstChild("AchievementsHolder", true)
+end
+
+local function GetUnlockFunction()
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	local rootUI = playerGui and (playerGui:FindFirstChild("MainUI") or playerGui:FindFirstChild("GlobalUI"))
+
+	local moduleScript = rootUI and rootUI:FindFirstChild("AchievementUnlock", true)
+	if moduleScript and moduleScript:IsA("ModuleScript") then
+		local ok, mod = pcall(require, moduleScript)
+		if ok and type(mod) == "function" then
+			return mod, moduleScript
+		end
+	end
+
+	local remotesFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
+	local remoteUnlock = remotesFolder and remotesFolder:FindFirstChild("AchievementUnlock", true)
+	if remoteUnlock then
+		return function(payload, mode)
+			if remoteUnlock:IsA("RemoteEvent") then
+				remoteUnlock:FireServer(mode or "Join", payload)
+			elseif remoteUnlock:IsA("BindableEvent") then
+				remoteUnlock:Fire(mode or "Join", payload)
+			end
+		end, moduleScript
+	end
+
+	return nil, moduleScript
+end
+
+local function OverwriteAchievementEntries(tbl, data)
+	if type(tbl) ~= "table" then return end
+	for _, entry in pairs(tbl) do
+		if type(entry) == "table" then
+			if data.Title ~= nil then entry.Title = data.Title end
+			if data.Desc ~= nil then entry.Desc = data.Desc end
+			if data.Reason ~= nil then entry.Reason = data.Reason end
+			if data.BadgeId ~= nil then entry.BadgeId = data.BadgeId end
+			if data.Category ~= nil then entry.Category = data.Category end
+		end
+	end
+end
+
+local function ApplyLiveAchievementData(liveAch, data, iconAsset)
+	if not liveAch then return end
+
+	local frame = liveAch:FindFirstChild("Frame")
+	if not frame then return end
+
+	if iconAsset then
+		local mainImg = frame:FindFirstChild("ImageLabel")
+		if mainImg and mainImg:IsA("ImageLabel") then
+			mainImg.Image = iconAsset
+		end
+	end
+
+	local details = frame:FindFirstChild("Details")
+	if details then
+		local titleObj = details:FindFirstChild("Title")
+		local descObj = details:FindFirstChild("Desc")
+		local reasonObj = details:FindFirstChild("Reason")
+
+		if titleObj and data.Title then
+			local lbl = titleObj:IsA("TextLabel") and titleObj or titleObj:FindFirstChildWhichIsA("TextLabel", true)
+			if lbl then lbl.Text = data.Title end
+		end
+
+		if descObj and data.Desc then
+			local lbl = descObj:IsA("TextLabel") and descObj or descObj:FindFirstChildWhichIsA("TextLabel", true)
+			if lbl then lbl.Text = data.Desc end
+		end
+
+		if reasonObj and data.Reason then
+			local lbl = reasonObj:IsA("TextLabel") and reasonObj or reasonObj:FindFirstChildWhichIsA("TextLabel", true)
+			if lbl then lbl.Text = data.Reason end
+		end
+	end
+end
+
+local function TriggerFakeAchievement(data)
+	pcall(function()
+		local playerGui = LocalPlayer:WaitForChild("PlayerGui", 10)
+		local mainUI = playerGui and playerGui:FindFirstChild("MainUI")
+		local holder = GetAchievementsHolder()
+		local unlockFn, unlockModule = GetUnlockFunction()
+
+		local iconAsset = nil
+		if data.BadgeId then
+			local ok, info = pcall(function()
+				return BadgeService:GetBadgeInfoAsync(data.BadgeId)
+			end)
+			if ok and info and info.IconImageId and info.IconImageId > 0 then
+				iconAsset = "rbxassetid://" .. tostring(info.IconImageId)
+			end
+		end
+
+		local function watchAchievement(obj)
+			if not obj then return end
+			task.spawn(function()
+				for _ = 1, 15 do
+					ApplyLiveAchievementData(obj, data, iconAsset)
+					task.wait(0.05)
+				end
+			end)
+		end
+
+		local holderConn
+		if holder then
+			holderConn = holder.ChildAdded:Connect(watchAchievement)
+		end
+
+		local mainUIConn
+		if mainUI then
+			mainUIConn = mainUI.ChildAdded:Connect(function(child)
+				if child.Name == "LiveAchievement" then
+					watchAchievement(child)
+				end
+			end)
+		end
+
+		local achMod = ReplicatedStorage:FindFirstChild("Achievements")
+		if achMod and achMod:IsA("ModuleScript") then
+			local ok, sharedAch = pcall(require, achMod)
+			if ok then
+				OverwriteAchievementEntries(sharedAch, data)
+			end
+		end
+
+		if unlockModule and unlockModule:IsA("ModuleScript") and debug and debug.getupvalue then
+			local ok, mod = pcall(require, unlockModule)
+			if ok and type(mod) == "function" then
+				for i = 1, 5 do
+					local upOk, upVal = pcall(debug.getupvalue, mod, i)
+					if upOk and type(upVal) == "table" then
+						OverwriteAchievementEntries(upVal, data)
+					end
+				end
+			end
+		end
+
+		if unlockFn then
+			unlockFn(nil, "Join")
+		end
+
+		task.delay(6, function()
+			if holderConn then holderConn:Disconnect() end
+			if mainUIConn then mainUIConn:Disconnect() end
+		end)
+	end)
+end
 
 ---====== Retro Hiding Check ======---
 
@@ -75,6 +243,8 @@ local function IsHiddenInRetro(char, hrp)
 end
 
 ---====== Create entity ======---
+
+local playerDied = false
 
 local entity = spawner.Create({
 	Entity = {
@@ -154,24 +324,19 @@ entity:SetCallback("OnStartMoving", function()
 	end)
 end)
 
+entity:SetCallback("OnDeath", function()
+	playerDied = true
+end)
+
 entity:SetCallback("OnDespawned", function()
-	local player = Players.LocalPlayer
-	if player and not player:FindFirstChild("SilenceAchievementUnlocked") then
-		local flag = Instance.new("BoolValue")
-		flag.Name = "SilenceAchievementUnlocked"
-		flag.Value = true
-		flag.Parent = player
-
-		pcall(function()
-			local achievementGiver = loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Custom%20Achievements/Source.lua"))()
-
-			achievementGiver({
-				Title = "I Cant Hear You",
-				Desc = "Soundproof!",
-				Reason = "Survive Silence",
-				Image = "rbxassetid://0"
-			})
-		end)
+	if not playerDied then
+		TriggerFakeAchievement({
+			Title = "Eyes Closed Ears Open",
+			Desc = "Stay silent or I won't be heard.",
+			Reason = "Survive Silence.",
+			BadgeId = 2129524598,
+			Category = 10,
+		})
 	end
 end)
 
