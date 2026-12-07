@@ -1,0 +1,122 @@
+-- [DOORS FLOOR 2 AMBIENT] --
+-- this code is recoded and may contain bugs.
+
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local player = Players.LocalPlayer
+local scannedRooms = {}
+local convertedParts = {}
+local stoneMaterial = Enum.Material.Limestone
+
+-- [FOG] --
+Lighting.Brightness = 0
+Lighting.ClockTime = 0
+Lighting.Ambient = Color3.fromRGB(10,10,10)
+Lighting.OutdoorAmbient = Color3.fromRGB(5,5,5)
+Lighting.FogColor = Color3.fromRGB(10,10,10)
+Lighting.FogStart = 0
+Lighting.FogEnd = 36
+
+task.spawn(function()
+game.ReplicatedStorage.GameData.LatestRoom.Changed:Wait()
+task.wait(1.2)
+label.Visible = true
+
+for _, msg in ipairs(messages) do
+label.Text = msg
+label.TextTransparency = 0
+label.TextStrokeTransparency = 0.7
+
+TweenService:Create(label, TweenInfo.new(0.3), {
+TextTransparency = 0,
+TextStrokeTransparency = 0.7
+}):Play()
+
+wait(2.2)
+
+local fadeOut = TweenService:Create(label, TweenInfo.new(1), {
+TextTransparency = 1,
+TextStrokeTransparency = 1
+})
+fadeOut:Play()
+fadeOut.Completed:Wait()
+end
+
+label:Destroy()
+gui:Destroy()
+end)
+
+-- [WALL CONTROL] --
+local function isStructural(part)
+if not part:IsA("BasePart") then return false end
+local name = part.Name:lower()
+return name:find("wall") or name:find("floor") or name:find("ceiling") or name:find("roof") or name:find("part") or name:find("struct") or part.Size.Y > 4
+end
+
+-- [APPLY BASALT] --
+local function ConvertPart(part)
+if not convertedParts[part] and isStructural(part) then
+convertedParts[part] = true
+part.Material = stoneMaterial
+part.Color = Color3.new(0.243137, 0.25098, 0.278431)
+for _, d in ipairs(part:GetChildren()) do
+if d:IsA("Decal") then d:Destroy() end
+end
+end
+end
+
+-- [ROOM SCANNER] --
+local function WatchRoom(room)
+for _, obj in ipairs(room:GetDescendants()) do
+ConvertPart(obj)
+end
+room.DescendantAdded:Connect(function(obj)
+task.wait(0.05)
+ConvertPart(obj)
+end)
+end
+
+-- [SEEK CHASE THEME CHANGER] --
+-- (Client-side only)
+
+local NEW_SOUND_ID = "rbxassetid://100034654657169"
+
+local function replaceSeekMusic(sound)
+if sound:IsA("Sound") then
+if sound.Name:lower():find("seek")
+or sound.SoundId:lower():find("seek")
+or sound.Name:lower():find("chase") then			
+sound.SoundId = NEW_SOUND_ID
+sound.Volume = 0.8
+sound.Looped = true
+warn("--[SEEK CHASE THEME CHANGED]--")
+end
+end
+end
+
+-- scan existing sounds
+for _, obj in ipairs(game:GetDescendants()) do
+replaceSeekMusic(obj)
+end
+
+-- for sounds added later
+game.DescendantAdded:Connect(function(obj)
+task.wait(0.1)
+replaceSeekMusic(obj)
+end)
+
+-- [MAIN LOOP] --
+while true do
+local currentRooms = Workspace:FindFirstChild("CurrentRooms")
+if currentRooms then
+for _, room in ipairs(currentRooms:GetChildren()) do
+if room:IsA("Model") and not scannedRooms[room] then
+scannedRooms[room] = true
+task.spawn(WatchRoom, room)
+end
+end
+end
+task.wait(1)
+end
