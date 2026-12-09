@@ -18,6 +18,7 @@ else
 	speed = 8
 end
 
+local env = (getgenv and getgenv()) or _G
 local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
 
 if _G.FrostbiteAchievementGotten == nil then
