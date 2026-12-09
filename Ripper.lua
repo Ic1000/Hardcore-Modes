@@ -1,5 +1,5 @@
 -- ========================================================
---   RIPPER BLA STANDALONE (FAST RAYCAST DURING BREAK + NO DAMAGE CONFIG + CRUCIFIX 60 + RETRO DOOR SAFE)
+--   RIPPER BLA STANDALONE (FAST RAYCAST DURING BREAK + NO DAMAGE CONFIG + CRUCIFIX 60 + RETRO DOOR SAFE + REMAKE END SLAM)
 -- ========================================================
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -199,6 +199,43 @@ local function ShakeCamera(intensity, damping, fadeIn, fadeOut)
 			end)
 			s:Start()
 			s:ShakeOnce(intensity, damping, fadeIn, fadeOut)
+		end
+	end)
+end
+
+local function ShakeExplosionPreset()
+	pcall(function()
+		local cam = Workspace.CurrentCamera
+		local mainGameMod = LocalPlayer:FindFirstChild("PlayerGui")
+			and LocalPlayer.PlayerGui:FindFirstChild("MainUI")
+			and LocalPlayer.PlayerGui.MainUI:FindFirstChild("Initiator")
+			and LocalPlayer.PlayerGui.MainUI.Initiator:FindFirstChild("Main_Game")
+
+		if mainGameMod and mainGameMod:IsA("ModuleScript") then
+			local mg = require(mainGameMod)
+			if mg and mg.camShaker and type(mg.camShaker.Shake) == "function" then
+				local shakerMod = ReplicatedStorage:FindFirstChild("CameraShaker", true)
+				local cs = shakerMod and shakerMod:IsA("ModuleScript") and require(shakerMod)
+				local preset = cs and cs.Presets and cs.Presets.Explosion
+				if preset then
+					mg.camShaker:Shake(preset)
+					return
+				end
+			end
+		end
+
+		local shakerMod = ReplicatedStorage:FindFirstChild("CameraShaker", true)
+		if shakerMod and shakerMod:IsA("ModuleScript") and cam then
+			local CameraShaker = require(shakerMod)
+			local s = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(cf)
+				cam.CFrame = cam.CFrame * cf
+			end)
+			s:Start()
+			if CameraShaker.Presets and CameraShaker.Presets.Explosion then
+				s:Shake(CameraShaker.Presets.Explosion)
+			else
+				s:ShakeOnce(15, 10, 0.1, 1.5)
+			end
 		end
 	end)
 end
@@ -1698,10 +1735,35 @@ local function StartRipperStandalone()
 	if roomChangedConn then roomChangedConn:Disconnect() end
 
 	if entityModel and entityModel.Parent and not blaTriggered and not isJumpscaring and not isBanished then
-		MoveModelToCFrame(entityModel, entityModel:GetPivot() - Vector3.new(0, 300, 0), BASE_SPEED)
-		if entityModel and entityModel.Parent and not isJumpscaring and not isBanished then
-			entityModel:Destroy()
+		if isRemake then
+			isPaused = true
+			entityModel:SetAttribute("Paused", true)
+
+			local endSound = Instance.new("Sound")
+			endSound.Volume = 10
+			endSound.SoundId = "rbxassetid://1837829565"
+			endSound.Parent = ripe
+			endSound:Play()
+
+			ShakeExplosionPreset()
+			task.wait(1)
+
+			if entityModel and entityModel.Parent and not isJumpscaring and not isBanished then
+				for _, part in ipairs(entityModel:GetDescendants()) do
+					if part:IsA("BasePart") then
+						part.Anchored = false
+						part.CanCollide = false
+					end
+				end
+				entityModel:Destroy()
+			end
+		else
+			MoveModelToCFrame(entityModel, entityModel:GetPivot() - Vector3.new(0, 300, 0), BASE_SPEED)
+			if entityModel and entityModel.Parent and not isJumpscaring and not isBanished then
+				entityModel:Destroy()
+			end
 		end
+
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildWhichIsA("Humanoid")
 		if hum and hum.Health > 0 then
