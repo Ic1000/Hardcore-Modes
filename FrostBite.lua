@@ -1,5 +1,5 @@
 -- ========================================================
---   FROSTBITE ENTITY SCRIPT (FULL CRUCIFIX & MELD ICE ROOM)
+--   FROSTBITE ENTITY SCRIPT (FULL CRUCIFIX & REMAKE COOLING)
 -- ========================================================
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,8 +12,17 @@ local workspace = game:GetService("Workspace")
 local SoundService = game:GetService("SoundService")
 
 local speed
-if getgenv().FasterTrouble then 
-speed = 6 else speed = 8
+if getgenv().FasterTrouble then
+	speed = 6
+else
+	speed = 8
+end
+
+local isRemakeMode = false
+if getgenv().FrostRemake ~= nil then
+	isRemakeMode = getgenv().FrostRemake == true
+else
+	isRemakeMode = workspace:FindFirstChild("hardcoreInit") ~= nil
 end
 
 if _G.FrostbiteAchievementGotten == nil then
@@ -159,21 +168,27 @@ pointLight.Parent = entity
 
 TweenService:Create(pointLight, TweenInfo.new(3), {Brightness = 2.5}):Play()
 
+local spawnSoundVolume = 2
 local sound = Instance.new("Sound")
 sound.SoundId = "rbxassetid://137044859218769"
 sound.Looped = false
-sound.Volume = 2
+sound.Volume = spawnSoundVolume
 sound.Parent = entity
 sound:Play()
 
 local frost = Instance.new("ColorCorrectionEffect")
 frost.Name = "Frostbite_Effect"
 frost.Parent = Lighting
-TweenService:Create(frost, TweenInfo.new(10), {
-	TintColor = Color3.fromRGB(180, 220, 255),
-	Saturation = -0.2,
-	Contrast = 0.1
-}):Play()
+if isRemakeMode then
+	frost.TintColor = Color3.fromRGB(255, 255, 255)
+	frost.Enabled = false
+else
+	TweenService:Create(frost, TweenInfo.new(10), {
+		TintColor = Color3.fromRGB(180, 220, 255),
+		Saturation = -0.2,
+		Contrast = 0.1
+	}):Play()
+end
 
 local partEmitter = s:FindFirstChild("Part") and s.Part:FindFirstChild("ParticleEmitter")
 local attachment = entity:FindFirstChild("Attachment")
@@ -208,7 +223,52 @@ shakeConnection = RunService.Heartbeat:Connect(function()
 	end
 end)
 
--- THỜI GIAN ĐỢI XUẤT HIỆN HOÀN TOÀN (8 GIÂY)
+-- ÂM THANH HOẠT ĐỘNG CỦA THỰC THỂ (CHUẨN BỊ ĐỂ BẬT SAU 2 GIÂY KHI TWEEN NHỎ DẦN)
+local activeSoundVolume = 1.5
+local activeSound = Instance.new("Sound")
+activeSound.Name = "Frostbite_ActiveSound"
+activeSound.SoundId = "rbxassetid://127072724991408"
+activeSound.Volume = 0
+activeSound.Looped = true
+activeSound.Parent = entity
+
+local fadeDuration = 2
+local fadeStartDelay = math.max(0, speed - fadeDuration)
+local spawnSoundTween
+
+-- Đến giây thứ (speed - 2) (ví dụ: giây thứ 6 nếu speed = 8, giây thứ 4 nếu speed = 6), tween nhỏ dần sound về 0 trong 2 giây
+task.delay(fadeStartDelay, function()
+	if sound and sound.Parent and not s:GetAttribute("BeingBanished") then
+		spawnSoundTween = TweenService:Create(
+			sound,
+			TweenInfo.new(fadeDuration, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
+			{ Volume = 0 }
+		)
+		spawnSoundTween:Play()
+		spawnSoundTween.Completed:Once(function()
+			if sound and sound.Parent then
+				pcall(function() sound:Stop() end)
+			end
+		end)
+	end
+end)
+
+-- Sau 2 giây kể từ khi bắt đầu tween nhỏ dần (hoặc khi hoàn tất giai đoạn xuất hiện), bật âm thanh hoạt động của thực thể
+task.delay(fadeStartDelay + 2, function()
+	if not s or not s.Parent or s:GetAttribute("BeingBanished") then return end
+	pcall(function()
+		if not activeSound.IsPlaying then
+			activeSound:Play()
+		end
+		TweenService:Create(
+			activeSound,
+			TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Volume = activeSoundVolume }
+		):Play()
+	end)
+end)
+
+-- THỜI GIAN ĐỢI XUẤT HIỆN HOÀN TOÀN (8 GIÂY MẶC ĐỊNH / 6 GIÂY NẾU FASTERTROUBLE)
 task.wait(speed)
 
 if introShake then
@@ -229,15 +289,30 @@ if attachment then
 end
 
 -- ========================================================
--- HIỆU ỨNG BĂNG TỪ TỪ ĐÓNG LẠI & CHỈ TAN KHI THỰC THỂ BIẾN MẤT
+-- CƠ CHẾ ĐÓNG BĂNG HOẶC LÀM LẠNH PHÒNG (KHI CÓ REMAKE)
 -- ========================================================
 local originalStates = {}
 local frostColor = Color3.fromRGB(155, 215, 255)
+local remakeCoolTint = Color3.fromRGB(2, 48, 255) -- Tương đương Color3.new(0.00784314, 0.188235, 1) trong file hardcore
 local freezeBuildTime = 4
 local freezeTweenInfo = TweenInfo.new(freezeBuildTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local hasMelted = false
 
 local function StartGradualFreeze()
+	if isRemakeMode then
+		pcall(function()
+			if frost and frost.Parent then
+				frost.Enabled = true
+				TweenService:Create(frost, TweenInfo.new(7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					TintColor = remakeCoolTint,
+					Saturation = 0,
+					Contrast = 0
+				}):Play()
+			end
+		end)
+		return
+	end
+
 	pcall(function()
 		local roomToFreeze = GetRoom()
 		if not roomToFreeze then return end
@@ -260,6 +335,25 @@ end
 local function MeltIceRoom()
 	if hasMelted then return end
 	hasMelted = true
+
+	if isRemakeMode then
+		pcall(function()
+			if frost and frost.Parent then
+				local coolOut = TweenService:Create(frost, TweenInfo.new(7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
+					TintColor = Color3.fromRGB(255, 255, 255),
+					Saturation = 0,
+					Contrast = 0
+				})
+				coolOut:Play()
+				coolOut.Completed:Once(function()
+					if frost and frost.Parent then
+						frost.Enabled = false
+					end
+				end)
+			end
+		end)
+		return
+	end
 
 	local meltTime = 4
 	local meltTweenInfo = TweenInfo.new(meltTime, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
@@ -310,13 +404,14 @@ pcall(function()
 	end
 end)
 
-local activeSound = Instance.new("Sound")
-activeSound.Name = "Frostbite_ActiveSound"
-activeSound.SoundId = "rbxassetid://127072724991408"
-activeSound.Volume = 1.5
-activeSound.Looped = true
-activeSound.Parent = entity
-activeSound:Play()
+pcall(function()
+	if not activeSound.IsPlaying then
+		activeSound:Play()
+	end
+	if activeSound.Volume < activeSoundVolume then
+		TweenService:Create(activeSound, TweenInfo.new(1), {Volume = activeSoundVolume}):Play()
+	end
+end)
 
 local function HasActiveCandle(tool)
 	if not tool or not tool:IsA("Tool") then return false end
@@ -412,6 +507,10 @@ local function TriggerCrucifixBanish(tool)
 	if s:GetAttribute("BeingBanished") then return end
 	s:SetAttribute("BeingBanished", true)
 
+	if spawnSoundTween then
+		pcall(function() spawnSoundTween:Cancel() end)
+	end
+
 	-- NGAY LẬP TỨC NGỪNG GÂY DAMAGE VÀ RUNG
 	active = false
 	if introShake then
@@ -421,7 +520,7 @@ local function TriggerCrucifixBanish(tool)
 		shakeConnection:Disconnect()
 		shakeConnection = nil
 	end
-	
+
 	if freezeShake then pcall(function() freezeShake:StartFadeOut(15) end) end
 
 	-- Tắt toàn bộ âm thanh hoạt động / ambient của thực thể
@@ -503,7 +602,7 @@ local function TriggerCrucifixBanish(tool)
 		local handle = crucifix and crucifix:FindFirstChild("Handle")
 		local pentagram = repentance:FindFirstChild("Pentagram")
 		local entityPart = repentance:FindFirstChild("Entity")
-		local sound = handle and handle:FindFirstChild("Sound")
+		local ritualSound = handle and handle:FindFirstChild("Sound")
 
 		if crucifix and pentagram and entityPart then
 			successRitual = true
@@ -520,16 +619,16 @@ local function TriggerCrucifixBanish(tool)
 			end)
 
 			repentance.Parent = workspace
-			if sound and sound:IsA("Sound") then
-				pcall(function() sound:Play() end)
+			if ritualSound and ritualSound:IsA("Sound") then
+				pcall(function() ritualSound:Play() end)
 			end
 
 			local startClock = os.clock()
 			local function waitUntil(t: number)
 				while repentance.Parent do
 					local elapsed = os.clock() - startClock
-					if sound and sound:IsA("Sound") and sound.TimeLength > 0 and sound.IsPlaying then
-						if sound.TimePosition >= t or elapsed >= (t + 2) then
+					if ritualSound and ritualSound:IsA("Sound") and ritualSound.TimeLength > 0 and ritualSound.IsPlaying then
+						if ritualSound.TimePosition >= t or elapsed >= (t + 2) then
 							break
 						end
 					elseif elapsed >= t then
@@ -908,15 +1007,19 @@ local function Cleanup()
 	cleanedUp = true
 	active = false
 
+	if spawnSoundTween then
+		pcall(function() spawnSoundTween:Cancel() end)
+	end
+
 	if introShake then
 		pcall(function() introShake:StartFadeOut(1) end)
 	end
-	
+
 	if shakeConnection then
 		shakeConnection:Disconnect()
 		shakeConnection = nil
 	end
-	
+
 	if freezeShake then pcall(function() freezeShake:StartFadeOut(15) end) end
 
 	if diedConn then diedConn:Disconnect() end
@@ -929,9 +1032,9 @@ local function Cleanup()
 			end)
 			if success and achievementGiver then
 				achievementGiver({
-					Title = "It So Cold....",
-					Desc = "A Bite From Ice.",
-					Reason = "Encounter Entity Called Frostbite",
+					Title = "Freezing..",
+					Desc = "So Cold...",
+					Reason = "Encounter Frostbite",
 					Image = "rbxassetid://0"
 				})
 			end
@@ -958,7 +1061,7 @@ local function Cleanup()
 		end
 	end)
 
-		pcall(function()
+	pcall(function()
 		if attachment then
 			for _, name in ipairs({ "face", "BlackTrail", "Heylois" }) do
 				if attachment:FindFirstChild(name) then attachment[name].Enabled = false end
@@ -980,11 +1083,11 @@ local function Cleanup()
 		end
 	end)
 
-		if des.IsLoaded then
-			des.Ended:Wait()
-		else
-			task.wait(3)
-		end
+	if des and des.IsLoaded then
+		des.Ended:Wait()
+	else
+		task.wait(3)
+	end
 
 	if attachment then
 		for _, name in ipairs({ "BlackTrai3l", "BlackTrai2l", "smoke" }) do
@@ -998,10 +1101,10 @@ local function Cleanup()
 		if s and s.Parent then s:Destroy() end
 	end)
 
-	-- Chỉ bắt đầu chảy/tan băng khi thực thể biến mất
+	-- Chỉ bắt đầu làm ấm/tan hiệu ứng khi thực thể biến mất
 	task.spawn(MeltIceRoom)
 
-	if frost then
+	if frost and not isRemakeMode then
 		local tweenOut = TweenService:Create(frost, TweenInfo.new(7), {
 			TintColor = Color3.fromRGB(255, 255, 255),
 			Saturation = 0,
@@ -1030,9 +1133,9 @@ if plr.Character then
 	local hum = plr.Character:FindFirstChildOfClass("Humanoid")
 	if hum then
 		hum.Died:Connect(function()
-			if roomConnection then 
-				roomConnection:Disconnect() 
-				roomConnection = nil 
+			if roomConnection then
+				roomConnection:Disconnect()
+				roomConnection = nil
 			end
 			Cleanup()
 		end)
