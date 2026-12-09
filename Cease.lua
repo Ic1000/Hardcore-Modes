@@ -1,4 +1,7 @@
-getgenv().OgHungerNewSpawner = nil
+local env = (getgenv and getgenv()) or _G
+local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
+
+env.OgHungerNewSpawner = nil
 
 local success, Spawner = pcall(function()
 	return loadstring(game:HttpGet("https://raw.githubusercontent.com/Ic1000/Misc/refs/heads/main/Oghungerspawner"))()
@@ -10,17 +13,23 @@ if not success or not Spawner then
 end
 
 local speed
-if getgenv().FasterTrouble then
+if env.FasterTrouble then
 	speed = 100
 else
 	speed = 50
 end
 
+local ceaseAsset = isRemake
+	and "https://github.com/reboundplayz/Doors-Fixed-Modes/raw/refs/heads/main/ceasebro.rbxm"
+	or "rbxassetid://12262854624"
+
+local ceaseHeightOffset = isRemake and -1.5 or -3
+
 local entity = Spawner:Create({
 	Entity = {
 		Name = "Cease",
-		Asset = "https://github.com/reboundplayz/Doors-Fixed-Modes/raw/refs/heads/main/ceasebro.rbxm",
-		HeightOffset = -1.5
+		Asset = ceaseAsset,
+		HeightOffset = ceaseHeightOffset
 	},
 	Lights = {
 		Flicker = {
@@ -151,17 +160,18 @@ local function changeLightColors()
 		end
 	end
 end
+
 ---====== CLEAN CALLBACKS ======---
 entity:SetCallback("OnCrucified", function(entityModel)
 	local model = entityModel or (entity and entity.Model) or workspace:FindFirstChild("Cease")
-	
-		if model then
+
+	if model then
 		local repentSound = model:FindFirstChild("Repent", true)
 		if repentSound and repentSound:IsA("Sound") then
 			pcall(function()
 				repentSound.Parent = SoundService
 				repentSound:Play()
-				
+
 				repentSound.Ended:Connect(function()
 					if repentSound and repentSound.Parent then
 						repentSound:Destroy()
@@ -197,6 +207,9 @@ entity:SetCallback("OnEnterRoom", function(room: Model, firstTime: boolean)
 	if entityModel then
 		setupModelCollisionListener(entityModel)
 	end
+
+	-- Bỏ qua hiệu ứng đóng băng phòng khi bật Remake
+	if isRemake or not room then return end
 
 	-- ====== CEASE FREEZE EFFECT ======
 	task.spawn(function()
