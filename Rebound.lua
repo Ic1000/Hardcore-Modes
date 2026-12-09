@@ -598,6 +598,7 @@ local function MoveRebound(isFinalRebound)
 	isJumpscaring = false
 
 	local s = LoadCustomInstance("rbxassetid://12254145022", workspace)
+	s.Name = "Rebound"
 	if not s then return false end
 
 	local entity = s:FindFirstChild("Rebound") or s.PrimaryPart or s:FindFirstChildWhichIsA("BasePart")
