@@ -10,6 +10,7 @@ local SoundService = game:GetService("SoundService")
 local CollectionService = game:GetService("CollectionService")
 
 local LocalPlayer = Players.LocalPlayer
+local env = (getgenv and getgenv()) or _G
 local CurrentRooms = Workspace:WaitForChild("CurrentRooms")
 local GameData = ReplicatedStorage:WaitForChild("GameData")
 local LatestRoom = GameData:WaitForChild("LatestRoom")
@@ -20,7 +21,9 @@ local GameStats = ReplicatedStorage:WaitForChild("GameStats")
 local SPAWNER_ROOT = "https://github.com/RegularVynixu/DOORS-Entity-Spawner-V2/raw/main"
 local ENTITY_ASSET_URL = "https://github.com/eoyoustme/Hardcore/blob/main/RipperMoving.rbxm?raw=true"
 local RED_COLOR = Color3.fromRGB(255, 25, 25)
-local BASE_SPEED = getgenv().FasterTrouble and 162.5 or 130
+local BASE_SPEED = (getgenv and getgenv().FasterTrouble) and 162.5 or 130
+
+local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
 
 local DETECT_RANGE = 50
 local BREAK_DETECT_RANGE = 55
@@ -50,8 +53,12 @@ local RIPPER_CONFIG = {
 	},
 }
 
-if getgenv().RipperAchievementEarned == nil then
-	getgenv().RipperAchievementEarned = false
+if (getgenv and getgenv().RipperAchievementEarned) == nil then
+	if getgenv then
+		getgenv().RipperAchievementEarned = false
+	else
+		_G.RipperAchievementEarned = false
+	end
 end
 
 local isRunning = false
@@ -324,10 +331,14 @@ end
 -- ACHIEVEMENT, DEATH HINT & EARTHQUAKE
 -- ========================================================
 local function GiveAchievement()
-	if getgenv().RipperAchievementEarned then
+	if (getgenv and getgenv().RipperAchievementEarned) or _G.RipperAchievementEarned then
 		return
 	end
-	getgenv().RipperAchievementEarned = true
+	if getgenv then
+		getgenv().RipperAchievementEarned = true
+	else
+		_G.RipperAchievementEarned = true
+	end
 
 	task.spawn(function()
 		local ok, achievementGiver = pcall(function()
@@ -900,6 +911,7 @@ end
 -- PHÁ CỬA / ĐẬP CỬA (RunBla + BẮT NHANH KHI ĐANG PHÁ CỬA + ĂN THÁNH GIÁ + RETRO SAFE)
 -- ========================================================
 local function FireClientOpenDoor()
+	if isRemake then return end
 	local latestRoomModel = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
 	if latestRoomModel and latestRoomModel:FindFirstChild("Door") and latestRoomModel.Door:FindFirstChild("ClientOpen") then
 		pcall(function()
@@ -1000,6 +1012,7 @@ local function StartFastBreakWatcher(model, root)
 end
 
 local function RunBla(model)
+	if isRemake then return end
 	if not model or not model.Parent or isJumpscaring or isBanished then return end
 
 	if TryCrucifixIfInRange and TryCrucifixIfInRange(model) then
@@ -1537,47 +1550,50 @@ local function StartRipperStandalone()
 	end
 
 	local ripe = entityModel:FindFirstChild("Ripe") or primaryPart
-	local urls = {
-		{ "https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie" },
-		{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/Ripper%20bresking%20stuff%202.mp3", "kdjjccj" },
-		{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/RipperBreakingstuff3.mp3", "jckdkxjchjjdj" },
-	}
-	local pick = urls[math.random(1, #urls)]
-	local Github = GetGitSound(pick[1], pick[2])
 
-	local breaking = Instance.new("Sound")
-	if Github then breaking.SoundId = Github.SoundId end
-	breaking.PlaybackSpeed = 1
-	breaking.Parent = Workspace
-	breaking.Looped = false
-	breaking.RollOffMaxDistance = 1000000000
-	breaking.Volume = 6
+	if not isRemake then
+		local urls = {
+			{ "https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie" },
+			{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/Ripper%20bresking%20stuff%202.mp3", "kdjjccj" },
+			{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/RipperBreakingstuff3.mp3", "jckdkxjchjjdj" },
+		}
+		local pick = urls[math.random(1, #urls)]
+		local Github = GetGitSound(pick[1], pick[2])
 
-	task.spawn(function()
-		local conn
-		conn = RunService.Heartbeat:Connect(function()
-			local char = LocalPlayer.Character
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			if not hrp or not ripe or not ripe.Parent or not breaking.Parent or isBanished then
+		local breaking = Instance.new("Sound")
+		if Github then breaking.SoundId = Github.SoundId end
+		breaking.PlaybackSpeed = 1
+		breaking.Parent = Workspace
+		breaking.Looped = false
+		breaking.RollOffMaxDistance = 1000000000
+		breaking.Volume = 6
+
+		task.spawn(function()
+			local conn
+			conn = RunService.Heartbeat:Connect(function()
+				local char = LocalPlayer.Character
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				if not hrp or not ripe or not ripe.Parent or not breaking.Parent or isBanished then
+					if conn then conn:Disconnect() end
+					return
+				end
+				if (ripe.Position - hrp.Position).Magnitude <= 100 then
+					if not breaking.IsPlaying then breaking:Play() end
+				else
+					if breaking.IsPlaying then breaking:Stop() end
+				end
+			end)
+			breaking.Ended:Connect(function()
 				if conn then conn:Disconnect() end
-				return
-			end
-			if (ripe.Position - hrp.Position).Magnitude <= 100 then
-				if not breaking.IsPlaying then breaking:Play() end
-			else
-				if breaking.IsPlaying then breaking:Stop() end
-			end
+			end)
 		end)
-		breaking.Ended:Connect(function()
-			if conn then conn:Disconnect() end
-		end)
-	end)
 
-	task.spawn(function()
-		pcall(function()
-			loadstring(game:HttpGet("https://raw.githubusercontent.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/refs/heads/main/Flingingstuff"))()
+		task.spawn(function()
+			pcall(function()
+				loadstring(game:HttpGet("https://raw.githubusercontent.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/refs/heads/main/Flingingstuff"))()
+			end)
 		end)
-	end)
+	end
 
 	local roomChangedConn = CurrentRooms.ChildAdded:Connect(function(newRoom)
 		task.wait(0.1)
@@ -1633,26 +1649,28 @@ local function StartRipperStandalone()
 		end
 	end)
 
-	-- Theo dõi chạm cửa phòng mới nhất -> chạy RunBla + ClientOpen
-	task.spawn(function()
-		while entityModel and entityModel.Parent and not blaTriggered and not isJumpscaring and not isBanished do
-			if not isPaused then
-				local room = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
-				local door = room and room:FindFirstChild("Door")
-				if door then
-					local dist = (entityModel:GetPivot().Position - door:GetPivot().Position).Magnitude
-					if dist <= 8 then
-						blaTriggered = true
-						isPaused = true
-						entityModel:SetAttribute("Paused", true)
-						RunBla(entityModel)
-						break
+	-- Theo dõi chạm cửa phòng mới nhất -> chạy RunBla + ClientOpen (bỏ qua khi bật isRemake)
+	if not isRemake then
+		task.spawn(function()
+			while entityModel and entityModel.Parent and not blaTriggered and not isJumpscaring and not isBanished do
+				if not isPaused then
+					local room = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
+					local door = room and room:FindFirstChild("Door")
+					if door then
+						local dist = (entityModel:GetPivot().Position - door:GetPivot().Position).Magnitude
+						if dist <= 8 then
+							blaTriggered = true
+							isPaused = true
+							entityModel:SetAttribute("Paused", true)
+							RunBla(entityModel)
+							break
+						end
 					end
 				end
+				task.wait(0.05)
 			end
-			task.wait(0.05)
-		end
-	end)
+		end)
+	end
 
 	-- Di chuyển theo node tự động
 	local pathNodes = CollectAllPathNodes()
