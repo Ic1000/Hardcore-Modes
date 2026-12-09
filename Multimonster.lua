@@ -18,6 +18,8 @@ if not LoadCustomInstance then
 end
 
 local LocalPlayer = Players.LocalPlayer
+local env = (getgenv and getgenv()) or _G
+local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local CurrentRooms = Workspace:WaitForChild("CurrentRooms")
 
@@ -31,7 +33,7 @@ local character = LocalPlayer.Character
 local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 
 local speed
-if getgenv().FasterTrouble then
+if (getgenv and getgenv().FasterTrouble) or _G.FasterTrouble then
 	speed = 400
 else
 	speed = math.random(267, 350)
@@ -142,17 +144,17 @@ local function StopAllBreakingSounds()
 end
 
 local function HookDeathSoundStop(char)
-    if not char then return end
-    local hum = char:WaitForChild("Humanoid", 5)
-    if hum then
-        hum.Died:Connect(function()
-            StopAllBreakingSounds()
-        end)
-    end
+	if not char then return end
+	local hum = char:WaitForChild("Humanoid", 5)
+	if hum then
+		hum.Died:Connect(function()
+			StopAllBreakingSounds()
+		end)
+	end
 end
 
 if LocalPlayer.Character then
-    HookDeathSoundStop(LocalPlayer.Character)
+	HookDeathSoundStop(LocalPlayer.Character)
 end
 LocalPlayer.CharacterAdded:Connect(HookDeathSoundStop)
 
@@ -272,11 +274,11 @@ local function hasTargetParent(model, room)
 end
 
 local function shakeCollision(collision)
-	if isCrucifixed or not collision or collision.Anchored then return end
+	if isRemake or isCrucifixed or not collision or collision.Anchored then return end
 	local mass = collision.AssemblyMass
 	local force = mass * 5
 	for _ = 1, 8 do
-		if isCrucifixed or not collision.Parent or collision.Anchored then break end
+		if isRemake or isCrucifixed or not collision.Parent or collision.Anchored then break end
 		local look = Vector3.new(entityMoveDirection.X, 0, entityMoveDirection.Z)
 		if look.Magnitude > 0 then
 			look = look.Unit
@@ -295,7 +297,7 @@ local function shakeCollision(collision)
 end
 
 local function setupModel(model, room, targets)
-	if isCrucifixed or not model:IsA("Model") or isBlacklisted(model) or hasTargetParent(model, room) then return end
+	if isRemake or isCrucifixed or not model:IsA("Model") or isBlacklisted(model) or hasTargetParent(model, room) then return end
 
 	local existingCollision
 	local hasScriptCollision = false
@@ -350,7 +352,7 @@ local function setupModel(model, room, targets)
 	table.insert(targets, collision)
 
 	collision:GetPropertyChangedSignal("Anchored"):Connect(function()
-		if not isCrucifixed and not collision.Anchored then
+		if not isRemake and not isCrucifixed and not collision.Anchored then
 			task.spawn(shakeCollision, collision)
 		end
 	end)
@@ -381,12 +383,12 @@ local function setupModel(model, room, targets)
 end
 
 local function BreakRoom(room)
-	if isCrucifixed or not room then return end
+	if isRemake or isCrucifixed or not room then return end
 
 	task.spawn(function()
 		task.wait(0.02)
 		local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if isCrucifixed or (curHum and curHum.Health <= 0) then return end
+		if isRemake or isCrucifixed or (curHum and curHum.Health <= 0) then return end
 
 		local assetContainer = room:FindFirstChild("Assets") or room
 
@@ -414,7 +416,7 @@ local function BreakRoom(room)
 		breakSound.Ended:Connect(function()
 			breakSound:Destroy()
 		end)
-		
+
 		table.insert(activeBreakSounds, breakSound)
 
 		local targets = {}
@@ -490,13 +492,22 @@ end)
 
 local achievementGiver = loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Custom%20Achievements/Source.lua"))()
 
-if getgenv().MultimonsterAchievementGiven == nil then
-	getgenv().MultimonsterAchievementGiven = false
+if ((getgenv and getgenv().MultimonsterAchievementGiven) or _G.MultimonsterAchievementGiven) == nil then
+	if getgenv then
+		getgenv().MultimonsterAchievementGiven = false
+	else
+		_G.MultimonsterAchievementGiven = false
+	end
 end
 
 local function GiveMultimonsterAchievement()
-	if not getgenv().MultimonsterAchievementGiven then
-		getgenv().MultimonsterAchievementGiven = true
+	local alreadyGiven = (getgenv and getgenv().MultimonsterAchievementGiven) or _G.MultimonsterAchievementGiven
+	if not alreadyGiven then
+		if getgenv then
+			getgenv().MultimonsterAchievementGiven = true
+		else
+			_G.MultimonsterAchievementGiven = true
+		end
 		pcall(function()
 			achievementGiver({
 				Title = "A Nostalgic Frights...",
@@ -511,7 +522,12 @@ end
 -- ========================================================
 -- LOAD OGHUNGERNEWSPAWNER & TẠO ENTITY
 -- ========================================================
-getgenv().OgHungerNewSpawner = nil
+if getgenv then
+	getgenv().OgHungerNewSpawner = nil
+else
+	_G.OgHungerNewSpawner = nil
+end
+
 local success, Spawner = pcall(function()
 	return loadstring(game:HttpGet("https://raw.githubusercontent.com/Ic1000/Misc/refs/heads/main/Oghungerspawner"))()
 end)
@@ -652,17 +668,17 @@ if not entity then return end
 --                      CALLBACKS                         --
 -- ========================================================
 entity:SetCallback("OnCrucified", function()
-isCrucifixed = true
-LetPlayingSoundsFinish(activeSpawnedModel)
-local womp = entity.Model or Workspace:WaitForChild("multimonster", 2)
+	isCrucifixed = true
+	LetPlayingSoundsFinish(activeSpawnedModel)
+	local womp = entity.Model or Workspace:WaitForChild("multimonster", 2)
 
-pcall(function()
-			for _, v in pairs(womp:GetDescendants()) do
-				if v:IsA("Sound") and v.IsPlaying then
-					v:Stop()
-				end
+	pcall(function()
+		for _, v in pairs(womp:GetDescendants()) do
+			if v:IsA("Sound") and v.IsPlaying then
+				v:Stop()
 			end
-		end)
+		end
+	end)
 end)
 
 entity:SetCallback("OnSpawned", function()
@@ -723,13 +739,13 @@ entity:SetCallback("OnSpawned", function()
 end)
 
 entity:SetCallback("OnStartMoving", function()
-	if isCrucifixed then return end
+	if isRemake or isCrucifixed then return end
 	print("multimonster has started moving")
 
 	task.spawn(function()
 		local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if isCrucifixed or (curHum and curHum.Health <= 0) then return end
-		
+		if isRemake or isCrucifixed or (curHum and curHum.Health <= 0) then return end
+
 		local urls = {
 			{ "https://github.com/Ic1000/Misc/raw/refs/heads/main/ripbreak2.mp3", "ripbreak2" },
 			{ "https://github.com/Ic1000/Misc/raw/refs/heads/main/ripperbreak3.mp3", "ripbreak3" },
@@ -747,13 +763,13 @@ entity:SetCallback("OnStartMoving", function()
 		breaking.Volume = 0
 		activeBreakingSound = breaking
 
-				pcall(function()
+		pcall(function()
 			local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-			if not isCrucifixed and not (curHum and curHum.Health <= 0) then
+			if not isRemake and not isCrucifixed and not (curHum and curHum.Health <= 0) then
 				breaking:Play()
 			end
 		end)
-		
+
 		local conn
 		conn = RunService.Heartbeat:Connect(function()
 			local character = LocalPlayer.Character
@@ -762,7 +778,7 @@ entity:SetCallback("OnStartMoving", function()
 			local womp = entity.Model or Workspace:FindFirstChild("multimonster")
 			local ripe = womp and (womp:FindFirstChild("RushNew") or womp.PrimaryPart)
 
-			if not hrp or not womp or not ripe or not breaking.Parent then
+			if isRemake or not hrp or not womp or not ripe or not breaking.Parent then
 				if breaking and breaking.Parent then
 					breaking:Stop()
 					breaking:Destroy()
@@ -826,7 +842,7 @@ entity:SetCallback("OnKillPlayer", function()
 	if not wompwomp then return end
 
 	if not character:GetAttribute("Hiding") and not debounce then
-	StopAllBreakingSounds()
+		StopAllBreakingSounds()
 		debounce = true
 		isJumpscaring = true
 
@@ -953,11 +969,11 @@ end)
 entity:SetCallback("OnEnterRoom", function(room, firstTime)
 	if isCrucifixed or not room then return end
 	BreakRoom(room)
-	
-		local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if isCrucifixed or (curHum and curHum.Health <= 0) then return end
-		doorSound1:Play()
-		doorSound2:Play()
+
+	local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if isCrucifixed or (curHum and curHum.Health <= 0) then return end
+	doorSound1:Play()
+	doorSound2:Play()
 end)
 
 entity:SetCallback("OnDespawned", function()
@@ -991,4 +1007,4 @@ entity:SetCallback("OnDespawned", function()
 	end)
 end)
 
-entity:Run(true) 
+entity:Run(true)
