@@ -42,7 +42,6 @@ local stamina = CONFIG.maxstamina
 local isSprinting = false
 local isExhausted = false
 local lastSprintTime = 0
-local sprintHeldPC = false
 
 -- Buff Vitamins
 local vitaminBuffEndTime = 0
@@ -156,30 +155,87 @@ local function SetupCollisionBypass(char)
 	end)
 end
 
--- GUI & Logic Sprint
+-- Dọn UI cũ nếu có
+local playerGui = player:WaitForChild("PlayerGui")
+for _, guiName in ipairs({ "SprintGui", "StaminaGui", "erm" }) do
+	for _, obj in ipairs(playerGui:GetChildren()) do
+		if obj:IsA("ScreenGui") and obj.Name == guiName then
+			pcall(function()
+				obj:Destroy()
+			end)
+		end
+	end
+end
+
+-- GUI Stamina & Nút Sprint
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "SprintGui"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
 screenGui.DisplayOrder = 999999
-screenGui.Parent = player:WaitForChild("PlayerGui")
+screenGui.Parent = playerGui
+
+local frame2 = Instance.new("Frame")
+frame2.Name = "Sprint"
+frame2.AnchorPoint = Vector2.new(0, 1)
+frame2.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+frame2.BackgroundTransparency = 1
+frame2.Position = UDim2.new(0.931555569, 0, 0.987179458, 0)
+frame2.Size = UDim2.new(0.0556001104, 0, 0.0756410286, 0)
+frame2.SizeConstraint = Enum.SizeConstraint.RelativeYY
+frame2.ZIndex = 1005
+frame2.Parent = screenGui
+
+local frame3 = Instance.new("Frame")
+frame3.Name = "Bar"
+frame3.AnchorPoint = Vector2.new(0, 0.5)
+frame3.BackgroundColor3 = Color3.fromRGB(56, 46, 39)
+frame3.BackgroundTransparency = 0.7
+frame3.Position = UDim2.new(-8.1, 0, 0.499999672, 0)
+frame3.Size = UDim2.new(6.60599804, 0, 0.600000083, 0)
+frame3.ZIndex = 0
+frame3.Parent = frame2
+
+local uICorner2 = Instance.new("UICorner")
+uICorner2.CornerRadius = UDim.new(0.25, 0)
+uICorner2.Parent = frame3
+
+local uIPadding2 = Instance.new("UIPadding")
+uIPadding2.PaddingBottom = UDim.new(0, 4)
+uIPadding2.PaddingLeft = UDim.new(0, 4)
+uIPadding2.PaddingRight = UDim.new(0, 4)
+uIPadding2.PaddingTop = UDim.new(0, 4)
+uIPadding2.Parent = frame3
+
+local staminaBar = Instance.new("Frame")
+staminaBar.Name = "Fill"
+staminaBar.AnchorPoint = Vector2.new(0, 0.5)
+staminaBar.BackgroundColor3 = Color3.fromRGB(213, 185, 158)
+staminaBar.Position = UDim2.new(0, 0, 0.5, 0)
+staminaBar.Size = UDim2.new(1, 0, 1, 0)
+staminaBar.ZIndex = 2
+staminaBar.Parent = frame3
+
+local uICorner3 = Instance.new("UICorner")
+uICorner3.CornerRadius = UDim.new(0.25, 0)
+uICorner3.Parent = staminaBar
 
 local sprintButton = nil
-local staminaBg = nil
-local staminaBar = nil
-
 if UserInputService.TouchEnabled then
-	sprintButton = Instance.new("TextButton")
+	sprintButton = Instance.new("ImageButton")
 	sprintButton.Name = "SprintButton"
-	sprintButton.Size = UDim2.new(0, 65, 0, 65)
-	sprintButton.Position = UDim2.new(1, -206, 1, -103)
+	sprintButton.AnchorPoint = Vector2.new(1, 1)
+	sprintButton.Position = UDim2.new(0.8, 0, 0.92, 0)
+	sprintButton.Size = UDim2.new(0.18, 0, 0.18, 0)
+	sprintButton.SizeConstraint = Enum.SizeConstraint.RelativeYY
 	sprintButton.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-	sprintButton.BackgroundTransparency = 0.4
-	sprintButton.Text = "Sprint"
-	sprintButton.TextColor3 = Color3.fromRGB(224, 224, 224)
-	sprintButton.TextSize = 16
-	sprintButton.Font = Enum.Font.SourceSansBold
-	sprintButton.ZIndex = 1
+	sprintButton.BackgroundTransparency = 0.35
+	sprintButton.BorderSizePixel = 0
+	sprintButton.Image = "rbxassetid://86146276115312"
+	sprintButton.ImageColor3 = Color3.fromRGB(255, 222, 189)
+	sprintButton.ImageTransparency = 0
+	sprintButton.ScaleType = Enum.ScaleType.Fit
+	sprintButton.ZIndex = 1010
 	sprintButton.Parent = screenGui
 
 	local btnCorner = Instance.new("UICorner")
@@ -187,39 +243,11 @@ if UserInputService.TouchEnabled then
 	btnCorner.Parent = sprintButton
 
 	local btnStroke = Instance.new("UIStroke")
-	btnStroke.Color = Color3.fromRGB(255, 255, 255)
-	btnStroke.Thickness = 2
+	btnStroke.Color = Color3.fromRGB(255, 246, 232)
+	btnStroke.Thickness = 3
+	btnStroke.Transparency = 0
+	btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	btnStroke.Parent = sprintButton
-
-	staminaBg = Instance.new("Frame")
-	staminaBg.Name = "StaminaBG"
-	staminaBg.Size = UDim2.new(0, 220, 0, 14)
-	staminaBg.Position = UDim2.new(1, -235, 1, -30)
-	staminaBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	staminaBg.BackgroundTransparency = 0.3
-	staminaBg.ZIndex = 1
-	staminaBg.Parent = screenGui
-
-	local bgCorner = Instance.new("UICorner")
-	bgCorner.CornerRadius = UDim.new(0, 6)
-	bgCorner.Parent = staminaBg
-
-	local bgStroke = Instance.new("UIStroke")
-	bgStroke.Color = Color3.fromRGB(255, 255, 255)
-	bgStroke.Thickness = 1.5
-	bgStroke.Transparency = 0.5
-	bgStroke.Parent = staminaBg
-
-	staminaBar = Instance.new("Frame")
-	staminaBar.Name = "StaminaBar"
-	staminaBar.Size = UDim2.new(1, 0, 1, 0)
-	staminaBar.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
-	staminaBar.ZIndex = 1
-	staminaBar.Parent = staminaBg
-
-	local barCorner = Instance.new("UICorner")
-	barCorner.CornerRadius = UDim.new(0, 6)
-	barCorner.Parent = staminaBar
 end
 
 local darkOverlay = Instance.new("Frame")
@@ -246,14 +274,14 @@ vignetteImage.Parent = screenGui
 local function RefreshSprintButtonVisual()
 	if not sprintButton then return end
 	if isSprinting then
-		sprintButton.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+		sprintButton.ImageColor3 = Color3.fromRGB(160, 225, 255)
 		sprintButton.BackgroundTransparency = 0.2
 	elseif isExhausted then
-		sprintButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
-		sprintButton.BackgroundTransparency = 0.7
+		sprintButton.ImageColor3 = Color3.fromRGB(140, 140, 140)
+		sprintButton.BackgroundTransparency = 0.65
 	else
-		sprintButton.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-		sprintButton.BackgroundTransparency = 0.4
+		sprintButton.ImageColor3 = Color3.fromRGB(255, 222, 189)
+		sprintButton.BackgroundTransparency = 0.35
 	end
 end
 
@@ -282,41 +310,15 @@ local function startSprinting()
 	end
 end
 
--- Cơ chế Vitamins: hồi +30 máu, đầy stamina & bật buff tốc độ + hồi stamina
-local vitaminsCooldown = false
-local vitaminsAddedConn = nil
-local vitaminsActConn = nil
-local vitaminsAncestryConn = nil
-
-local function ApplyVitaminEffect(char)
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not hum or hum.Health <= 0 then return end
-	if vitaminsCooldown then return end
-
-	vitaminsCooldown = true
-	hum.Health = math.min(hum.Health + 30, hum.MaxHealth)
-
-	stamina = CONFIG.maxstamina
-	isExhausted = false
-	vitaminBuffEndTime = os.clock() + VITAMIN_BUFF_DURATION
-
-	if soundExhausted.IsPlaying then
-		soundExhausted:Stop()
+local function toggleSprinting()
+	if isSprinting then
+		stopSprinting()
+	else
+		startSprinting()
 	end
-	if staminaBar then
-		staminaBar.Size = UDim2.new(1, 0, 1, 0)
-	end
-	if character then
-		character:SetAttribute("SpeedBoost", GetActiveBoost())
-	end
-	RefreshSprintButtonVisual()
-	ShowCaption("Vitamin boost active!")
-
-	task.delay(10, function()
-		vitaminsCooldown = false
-	end)
 end
 
+-- Cơ chế Vitamins: hồi +30 máu, đầy stamina & bật buff tốc độ + hồi stamina
 local VITAMIN_SOUND_IDS = {
 	["rbxassetid://11405639640"] = true, -- sound_open
 	["rbxassetid://10370341073"] = true, -- sound_flick
@@ -359,8 +361,6 @@ local function ApplyVitaminEffect(char)
 	RefreshSprintButtonVisual()
 	ShowCaption("Vitamin boost active!")
 
-	-- Cooldown ngắn 1.5s để tránh 1 lần uống kích hoạt đúp nhiều hook (sound + anim + stack),
-	-- nhưng vẫn đủ nhanh để uống liên tiếp nhiều viên
 	task.delay(1.5, function()
 		vitaminsCooldown = false
 	end)
@@ -391,7 +391,6 @@ local function AttachToVitaminTool(char, tool)
 	if not IsVitaminTool(tool) then return end
 	ClearVitaminHooks()
 
-	-- 1. Theo dõi giảm số viên qua Attribute của Tool (Durability / Uses / Amount / Count / Stack...)
 	local attrCache = {}
 	for attrName, attrVal in pairs(tool:GetAttributes()) do
 		if type(attrVal) == "number" then
@@ -410,7 +409,6 @@ local function AttachToVitaminTool(char, tool)
 		end
 	end))
 
-	-- 2. Theo dõi giảm số viên qua IntValue / NumberValue / TextLabel bên trong Tool
 	local function watchDescendant(desc)
 		if desc:IsA("IntValue") or desc:IsA("NumberValue") then
 			local lastVal = desc.Value
@@ -443,7 +441,6 @@ local function AttachToVitaminTool(char, tool)
 	end
 	table.insert(vitaminDetailConns, tool.DescendantAdded:Connect(watchDescendant))
 
-	-- 3. Theo dõi Animation uống thuốc
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if hum then
 		vitaminAnimConn = hum.AnimationPlayed:Connect(function(track)
@@ -457,7 +454,6 @@ local function AttachToVitaminTool(char, tool)
 		end)
 	end
 
-	-- 4. Bấm sử dụng trực tiếp
 	vitaminsActConn = tool.Activated:Connect(function()
 		ApplyVitaminEffect(char)
 	end)
@@ -468,21 +464,18 @@ local function BindVitamins(char)
 	if vitaminsRemovedConn then vitaminsRemovedConn:Disconnect() end
 	ClearVitaminHooks()
 
-	-- Nếu đang cầm sẵn Vitamins trên tay lúc script chạy
 	for _, child in ipairs(char:GetChildren()) do
 		if IsVitaminTool(child) then
 			AttachToVitaminTool(char, child)
 		end
 	end
 
-	-- Khi rút Vitamins ra cầm
 	vitaminsAddedConn = char.ChildAdded:Connect(function(child)
 		if IsVitaminTool(child) then
 			AttachToVitaminTool(char, child)
 		end
 	end)
 
-	-- Khi dùng hết viên cuối cùng và lọ Vitamins biến mất
 	vitaminsRemovedConn = char.ChildRemoved:Connect(function(child)
 		if IsVitaminTool(child) then
 			task.defer(function()
@@ -505,7 +498,6 @@ player.CharacterAdded:Connect(function(newCharacter)
 	stamina = CONFIG.maxstamina
 	isSprinting = false
 	isExhausted = false
-	sprintHeldPC = false
 	vitaminBuffEndTime = 0
 
 	if soundExhausted.IsPlaying then
@@ -516,31 +508,18 @@ player.CharacterAdded:Connect(function(newCharacter)
 	BindVitamins(character)
 end)
 
+-- Bấm 1 lần để bật/tắt trên SprintButton
 if sprintButton then
 	sprintButton.Activated:Connect(function()
-		if isSprinting then
-			stopSprinting()
-		else
-			startSprinting()
-		end
+		toggleSprinting()
 	end)
 end
 
--- PC input: giữ Q để sprint
+-- PC input: bấm Q 1 lần để bật/tắt sprint
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
 	if input.KeyCode == Enum.KeyCode.Q then
-		sprintHeldPC = true
-		startSprinting()
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-	if input.KeyCode == Enum.KeyCode.Q then
-		sprintHeldPC = false
-		if isSprinting then
-			stopSprinting()
-		end
+		toggleSprinting()
 	end
 end)
 
@@ -565,8 +544,6 @@ RunService.Heartbeat:Connect(function(deltaTime)
 		if soundExhausted.IsPlaying then
 			soundExhausted:Stop()
 		end
-	elseif sprintHeldPC and not isSprinting and not isExhausted and stamina > 0 then
-		startSprinting()
 	end
 
 	local hrp = character:FindFirstChild("HumanoidRootPart")
@@ -625,13 +602,5 @@ RunService.Heartbeat:Connect(function(deltaTime)
 	if staminaBar then
 		local targetSize = UDim2.new(stamina / CONFIG.maxstamina, 0, 1, 0)
 		staminaBar:TweenSize(targetSize, Enum.EasingDirection.Out, Enum.EasingStyle.Linear, 0.1, true)
-
-		if isExhausted then
-			staminaBar.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
-		elseif stamina < 25 then
-			staminaBar.BackgroundColor3 = Color3.fromRGB(255, 150, 0)
-		else
-			staminaBar.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
-		end
 	end
 end)
