@@ -324,7 +324,7 @@ entity:SetCallback("OnStartMoving", function()
 	end)
 end)
 
-entity:SetCallback("OnDeath", function()
+entity:SetCallback("OnDamagePlayer", function(newHealth)
 	playerDied = true
 end)
 
