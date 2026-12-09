@@ -18,12 +18,7 @@ else
 	speed = 8
 end
 
-local isRemakeMode = false
-if getgenv().FrostRemake ~= nil then
-	isRemakeMode = getgenv().FrostRemake == true
-else
-	isRemakeMode = workspace:FindFirstChild("hardcoreInit") ~= nil
-end
+local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
 
 if _G.FrostbiteAchievementGotten == nil then
 	_G.FrostbiteAchievementGotten = false
@@ -179,7 +174,7 @@ sound:Play()
 local frost = Instance.new("ColorCorrectionEffect")
 frost.Name = "Frostbite_Effect"
 frost.Parent = Lighting
-if isRemakeMode then
+if isRemake then
 	frost.TintColor = Color3.fromRGB(255, 255, 255)
 	frost.Enabled = false
 else
@@ -299,7 +294,7 @@ local freezeTweenInfo = TweenInfo.new(freezeBuildTime, Enum.EasingStyle.Quad, En
 local hasMelted = false
 
 local function StartGradualFreeze()
-	if isRemakeMode then
+	if isRemake then
 		pcall(function()
 			if frost and frost.Parent then
 				frost.Enabled = true
@@ -336,7 +331,7 @@ local function MeltIceRoom()
 	if hasMelted then return end
 	hasMelted = true
 
-	if isRemakeMode then
+	if isRemake then
 		pcall(function()
 			if frost and frost.Parent then
 				local coolOut = TweenService:Create(frost, TweenInfo.new(7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
@@ -348,6 +343,7 @@ local function MeltIceRoom()
 				coolOut.Completed:Once(function()
 					if frost and frost.Parent then
 						frost.Enabled = false
+						frost:Destroy()
 					end
 				end)
 			end
@@ -1104,7 +1100,7 @@ local function Cleanup()
 	-- Chỉ bắt đầu làm ấm/tan hiệu ứng khi thực thể biến mất
 	task.spawn(MeltIceRoom)
 
-	if frost and not isRemakeMode then
+	if frost and not isRemake then
 		local tweenOut = TweenService:Create(frost, TweenInfo.new(7), {
 			TintColor = Color3.fromRGB(255, 255, 255),
 			Saturation = 0,
