@@ -14,7 +14,7 @@ local HumanoidRootPart = character:WaitForChild("HumanoidRootPart")
 
 player.CharacterAdded:Connect(function(newChar)
 	character = newChar
-	HumanoidRootPart = character:WaitForChild("HumanoidRootPart")
+	HumanoidRootPart = newChar:WaitForChild("HumanoidRootPart", 10)
 end)
 
 -- Check phòng hợp lệ
@@ -38,9 +38,15 @@ local currentTween = nil
 local nodeConnection = nil
 local chaseStepConnection = nil
 
+local Floor = ReplicatedStorage.GameData.Floor
+local isRetro = (Floor.Value == "Retro")
+
 local env = (getgenv and getgenv()) or _G
 local isFasterTrouble = (env.FasterTrouble == true) or (_G.FasterTrouble == true)
 local patrolSpeed = isFasterTrouble and 17 or 14
+if isRetro then
+	patrolSpeed = patrolSpeed * 2
+end
 
 local baseChaseSpeed = 16
 local fasterTroubleChaseMultiplier = 1.5 -- 1.25 = tăng 25% | đổi thành 1.5 nếu muốn tăng 50%
@@ -96,7 +102,9 @@ end
 local CameraShaker = require(ReplicatedStorage.CameraShaker)
 local camara = Workspace.CurrentCamera
 local camShake = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(cf)
-	camara.CFrame = camara.CFrame * cf
+	if Workspace.CurrentCamera then
+		Workspace.CurrentCamera.CFrame = Workspace.CurrentCamera.CFrame * cf
+	end
 end)
 camShake:Start()
 camShake:Shake(CameraShaker.Presets.Earthquake)
@@ -126,14 +134,17 @@ local function LoadModelFlexible(source, cacheName)
 		end
 
 		local getter = getcustomasset or getsynasset
-		if type(getter) == "function" and type(isfile) == "function" and isfile(fileName) then
-			local okAsset, assetId = pcall(getter, fileName)
-			if okAsset and assetId and type(game.GetObjects) == "function" then
-				local okObjs, objs = pcall(function()
-					return game:GetObjects(assetId)
-				end)
-				if okObjs and type(objs) == "table" and objs[1] then
-					return objs[1]
+		if type(getter) == "function" and type(isfile) == "function" then
+			local okExists, exists = pcall(isfile, fileName)
+			if okExists and exists then
+				local okAsset, assetId = pcall(getter, fileName)
+				if okAsset and assetId and type(game.GetObjects) == "function" then
+					local okObjs, objs = pcall(function()
+						return game:GetObjects(assetId)
+					end)
+					if okObjs and type(objs) == "table" and objs[1] then
+						return objs[1]
+					end
 				end
 			end
 		end
@@ -164,14 +175,21 @@ end
 
 local function GetGitSound(GithubSnd, SoundName)
 	local url = GithubSnd
-	if not isfile(SoundName .. ".mp3") then
+	local filePath = tostring(SoundName) .. ".mp3"
+	local okExists, exists = pcall(function()
+		return type(isfile) == "function" and isfile(filePath)
+	end)
+	if not (okExists and exists) and type(writefile) == "function" then
 		pcall(function()
-			writefile(SoundName .. ".mp3", game:HttpGet(url))
+			writefile(filePath, game:HttpGet(url))
 		end)
 	end
 	local sound = Instance.new("Sound")
 	pcall(function()
-		sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".mp3")
+		local getter = getcustomasset or getsynasset
+		if type(getter) == "function" then
+			sound.SoundId = getter(filePath)
+		end
 	end)
 	return sound
 end
@@ -187,6 +205,14 @@ if not deer.PrimaryPart then return end
 deer.PrimaryPart.Anchored = true
 deer.PrimaryPart.CanCollide = false
 local ambush = deer.PrimaryPart
+
+local function GetPlayerHRP()
+	local char = player.Character
+	if not char or not char.Parent then return nil, nil end
+	local hrp = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+	if not hrp or not hrp.Parent then return char, nil end
+	return char, hrp
+end
 
 local function StopChaseConnection()
 	isChasingPlayer = false
@@ -239,11 +265,12 @@ local function GetNearbyDeerRooms()
 end
 
 local function IsDeerHiddenRetro()
-	if not character then return false end
-	if character:GetAttribute("Hiding") == true or player:GetAttribute("Hiding") == true then
+	local char, hrp = GetPlayerHRP()
+	if not char then return false end
+	if char:GetAttribute("Hiding") == true or player:GetAttribute("Hiding") == true then
 		return true
 	end
-	if not HumanoidRootPart or not HumanoidRootPart.Parent then
+	if not hrp then
 		return false
 	end
 
@@ -260,7 +287,7 @@ local function IsDeerHiddenRetro()
 				then
 					local ok, cf, size = pcall(desc.GetBoundingBox, desc)
 					if ok and cf and size then
-						local localPos = cf:PointToObjectSpace(HumanoidRootPart.Position)
+						local localPos = cf:PointToObjectSpace(hrp.Position)
 						local pad = 1.2
 						if math.abs(localPos.X) <= (size.X * 0.5 + pad)
 							and math.abs(localPos.Y) <= (size.Y * 0.5 + pad)
@@ -278,7 +305,8 @@ local function IsDeerHiddenRetro()
 end
 
 local function CanSeePlayer(maxRange)
-	if not ambush or not ambush.Parent or not HumanoidRootPart or not HumanoidRootPart.Parent then
+	local char, hrp = GetPlayerHRP()
+	if not ambush or not ambush.Parent or not hrp or not char then
 		return false
 	end
 	if IsDeerHiddenRetro() then
@@ -286,7 +314,7 @@ local function CanSeePlayer(maxRange)
 	end
 
 	local origin = ambush.Position
-	local delta = HumanoidRootPart.Position - origin
+	local delta = hrp.Position - origin
 	local dist = delta.Magnitude
 	if maxRange and dist > maxRange then
 		return false
@@ -297,7 +325,7 @@ local function CanSeePlayer(maxRange)
 	rayParams.FilterDescendantsInstances = {deer, Workspace:FindFirstChild("DeerGodNode")}
 
 	local result = Workspace:Raycast(origin, delta, rayParams)
-	return result and result.Instance and result.Instance:IsDescendantOf(character) or false
+	return result and result.Instance and result.Instance:IsDescendantOf(char) or false
 end
 
 local function StartChasePlayer()
@@ -311,7 +339,8 @@ local function StartChasePlayer()
 	end
 
 	chaseStepConnection = RunService.RenderStepped:Connect(function(dt)
-		if isDeactivated or hit or not ambush or not ambush.Parent or not HumanoidRootPart or not HumanoidRootPart.Parent then
+		local _, hrp = GetPlayerHRP()
+		if isDeactivated or hit or not ambush or not ambush.Parent or not hrp then
 			StopChaseConnection()
 			return
 		end
@@ -322,7 +351,7 @@ local function StartChasePlayer()
 		end
 
 		local currentPos = ambush.Position
-		local targetPos = HumanoidRootPart.Position
+		local targetPos = hrp.Position
 		local diff = targetPos - currentPos
 		local dist = diff.Magnitude
 
@@ -354,10 +383,11 @@ local function PlayFailedCrucifixAnim()
 		currentTween = nil
 	end
 
+	local char, hrp = GetPlayerHRP()
 	local entityPivot = deer:GetPivot()
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = {character, deer}
+	params.FilterDescendantsInstances = {char, deer}
 
 	local floorRay = Workspace:Raycast(entityPivot.Position, Vector3.new(0, -1000, 0), params)
 	local baseCFrame = floorRay and CFrame.new(floorRay.Position) or CFrame.new(entityPivot.Position)
@@ -375,8 +405,8 @@ local function PlayFailedCrucifixAnim()
 		local Sound = Handle and Handle:FindFirstChild("SoundFail")
 
 		Repentance:PivotTo(baseCFrame)
-		if Crucifix and character:GetPivot() then
-			Crucifix:PivotTo(character:GetPivot())
+		if Crucifix and char then
+			pcall(function() Crucifix:PivotTo(char:GetPivot()) end)
 		end
 		if EntityPart then
 			EntityPart.CFrame = entityPivot
@@ -443,8 +473,8 @@ local function PlayFailedCrucifixAnim()
 			end)
 		end
 
-		if Handle and Handle:FindFirstChild("BodyPosition") then
-			Handle.BodyPosition.Position = (character:GetPivot() * CFrame.new(1, 4, -6)).Position
+		if Handle and Handle:FindFirstChild("BodyPosition") and char then
+			Handle.BodyPosition.Position = (char:GetPivot() * CFrame.new(1, 4, -6)).Position
 		end
 
 		if Handle and Handle:FindFirstChild("BodyAngularVelocity") then
@@ -562,7 +592,8 @@ local function PlayFailedCrucifixAnim()
 	lookDamageEnabled = true
 	damageEnabled = true
 
-	if not isDeactivated and not hit and not character:GetAttribute("Hiding") and CanSeePlayer(120) then
+	local curChar = player.Character
+	if not isDeactivated and not hit and curChar and not curChar:GetAttribute("Hiding") and CanSeePlayer(120) then
 		StartChasePlayer()
 	end
 end
@@ -570,8 +601,9 @@ end
 task.spawn(function()
 	while task.wait(0.1) do
 		if isDeactivated or hit or crucifixFailed then break end
-		if not isBanishing and ambush and ambush.Parent and HumanoidRootPart and HumanoidRootPart.Parent then
-			local equipped = character:FindFirstChildOfClass("Tool")
+		local char, hrp = GetPlayerHRP()
+		if not isBanishing and ambush and ambush.Parent and char and hrp then
+			local equipped = char:FindFirstChildOfClass("Tool")
 			if equipped and equipped.Name:lower():find("crucifix") and CanSeePlayer(40) then
 				pcall(function() equipped:Destroy() end)
 				PlayFailedCrucifixAnim()
@@ -650,18 +682,22 @@ followed:Play()
 -- Mechanism: Take Damage when Looking
 task.spawn(function()
 	while task.wait(1.5) do
-		if hit or isDeactivated or not ambush.Parent then break end
+		if hit or isDeactivated or not ambush or not ambush.Parent then break end
 		if not lookDamageEnabled or isBanishing then continue end
 
+		local char, hrp = GetPlayerHRP()
+		if not char or not hrp then continue end
+
 		local origin = ambush.Position
-		local direction = (HumanoidRootPart.Position - origin).Unit
+		local direction = (hrp.Position - origin).Unit
 		local ray = Ray.new(origin, direction * 5050)
 		local cast = Workspace:Raycast(ray.Origin, ray.Direction)
 
-		if cast and cast.Instance and cast.Instance.Parent == character then
-			local _, onScreen = Workspace.CurrentCamera:WorldToScreenPoint(ambush.Position)
+		if cast and cast.Instance and cast.Instance:IsDescendantOf(char) then
+			local cam = Workspace.CurrentCamera
+			local _, onScreen = cam and cam:WorldToScreenPoint(ambush.Position)
 			if onScreen and not IsDeerHiddenRetro() then
-				local hum = character:FindFirstChildOfClass("Humanoid")
+				local hum = char:FindFirstChildOfClass("Humanoid")
 				if hum then
 					hum:TakeDamage(8)
 				end
@@ -673,16 +709,19 @@ end)
 -- Mechanism: Kill/Jumpscare on Close Hitbox
 task.spawn(function()
 	while task.wait(0.2) do
-		if hit or isDeactivated or not ambush.Parent then break end
+		if hit or isDeactivated or not ambush or not ambush.Parent then break end
 		if not damageEnabled or isBanishing then continue end
+
+		local char, hrp = GetPlayerHRP()
+		if not char or not hrp then continue end
 
 		local hitbox = 9
 		local origin = ambush.Position
-		local direction = (HumanoidRootPart.Position - origin).Unit
+		local direction = (hrp.Position - origin).Unit
 		local ray = Ray.new(origin, direction * hitbox)
 		local result = Workspace:Raycast(ray.Origin, ray.Direction)
 
-		if result and result.Instance and result.Instance.Parent == character and not IsDeerHiddenRetro() then
+		if result and result.Instance and result.Instance:IsDescendantOf(char) and not IsDeerHiddenRetro() then
 			hit = true
 			CleanupEntity()
 
@@ -841,7 +880,10 @@ task.spawn(function()
 			end
 
 			task.wait(0.2)
-			player.Character.Humanoid.Health = 0
+			local curHum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+			if curHum then
+				curHum.Health = 0
+			end
 			task.wait(3)
 			done = true
 		end
@@ -871,7 +913,7 @@ end
 -- Tracking Line of Sight: thấy người chơi và không ở trong tủ thì bật StartChasePlayer
 task.spawn(function()
 	while task.wait(0.25) do
-		if hit or isDeactivated or not ambush.Parent then break end
+		if hit or isDeactivated or not ambush or not ambush.Parent then break end
 		if isBanishing or isChasingPlayer or IsDeerHiddenRetro() then continue end
 
 		if CanSeePlayer(65) then
