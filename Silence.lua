@@ -15,6 +15,9 @@ local spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/Regul
 
 --- Modifier Support
 local speed = getgenv().FasterTrouble and 50 or 25
+if _G.SilenceAchievement == nil then
+_G.SilenceAchievement = false
+end
 
 ---====== Achievement Helper ======---
 
@@ -325,11 +328,14 @@ entity:SetCallback("OnStartMoving", function()
 end)
 
 entity:SetCallback("OnDamagePlayer", function(newHealth)
+if newHealth == 0 then
 	playerDied = true
+end
 end)
 
 entity:SetCallback("OnDespawned", function()
-	if not playerDied then
+	if not playerDied and _G.SilenceAchievement == false then
+	_G.SilenceAchievement = true
 		TriggerFakeAchievement({
 			Title = "Eyes Closed Ears Open",
 			Desc = "Stay silent or I won't be heard.",
