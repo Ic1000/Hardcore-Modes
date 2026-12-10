@@ -11,15 +11,16 @@ local Workspace = game:GetService("Workspace")
 local SoundService = game:GetService("SoundService")
 local ContentProvider = game:GetService("ContentProvider")
 
+local LocalPlayer = Players.LocalPlayer
+local env = (getgenv and getgenv()) or _G
+local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
+
 if not LoadCustomInstance then
 	pcall(function()
 		loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Functions.lua"))()
 	end)
 end
 
-local LocalPlayer = Players.LocalPlayer
-local env = (getgenv and getgenv()) or _G
-local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local CurrentRooms = Workspace:WaitForChild("CurrentRooms")
 
@@ -29,8 +30,6 @@ local isCrucifixed = false
 local destroyedsounds = false
 local activeBreakingSound = nil
 local activeSpawnedModel = nil
-local character = LocalPlayer.Character
-local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 
 local speed
 if (getgenv and getgenv().FasterTrouble) or _G.FasterTrouble then
@@ -111,7 +110,7 @@ end
 local activeBreakSounds = {}
 
 local function StopAllBreakingSounds()
-	if activeBreakingSound then
+	if activeBreakingSound and not isRemake then
 		pcall(function()
 			activeBreakingSound.Looped = false
 			activeBreakingSound:Stop()
@@ -144,10 +143,10 @@ local function StopAllBreakingSounds()
 end
 
 local function HookDeathSoundStop(char)
-	if not char then return end
-	local hum = char:WaitForChild("Humanoid", 5)
-	if hum then
-		hum.Died:Connect(function()
+	if not char or isRemake then return end
+	local charHum = char:WaitForChild("Humanoid", 5)
+	if charHum then
+		charHum.Died:Connect(function()
 			StopAllBreakingSounds()
 		end)
 	end
@@ -159,7 +158,7 @@ end
 LocalPlayer.CharacterAdded:Connect(HookDeathSoundStop)
 
 local function LetPlayingSoundsFinish(targetModel)
-	if activeBreakingSound and activeBreakingSound.Parent then
+	if activeBreakingSound and activeBreakingSound.Parent and not isRemake then
 		pcall(function()
 			activeBreakingSound.Looped = false
 		end)
@@ -414,7 +413,9 @@ local function BreakRoom(room)
 		breakSound.Parent = assetContainer
 		breakSound:Play()
 		breakSound.Ended:Connect(function()
-			breakSound:Destroy()
+			if breakSound and breakSound.Parent then
+				breakSound:Destroy()
+			end
 		end)
 
 		table.insert(activeBreakSounds, breakSound)
@@ -456,7 +457,9 @@ local function TriggerExtremeShake()
 			local camera = Workspace.CurrentCamera
 			if CameraShakerModule and camera then
 				local despawnShake = CameraShakerModule.new(Enum.RenderPriority.Camera.Value, function(cf)
-					camera.CFrame = camera.CFrame * cf
+					if Workspace.CurrentCamera then
+						Workspace.CurrentCamera.CFrame = Workspace.CurrentCamera.CFrame * cf
+					end
 				end)
 				despawnShake:Start()
 				despawnShake:ShakeOnce(40, 30, 3, 6)
@@ -464,10 +467,6 @@ local function TriggerExtremeShake()
 		end)
 	end)
 end
-
--- ========================================================
---            FULL CRUCIFIX EFFECT (Now Use Function)             --
--- ========================================================
 
 -- ========================================================
 --               CHECK ĐIỀU KIỆN XUẤT HIỆN                  --
@@ -485,7 +484,7 @@ customScream.Volume = 10
 customScream.Parent = SoundService
 
 ContentProvider:PreloadAsync({ customScream }, function()
-	if not isCrucifixed then
+	if not isCrucifixed and customScream and customScream.Parent then
 		customScream:Play()
 	end
 end)
@@ -670,15 +669,17 @@ if not entity then return end
 entity:SetCallback("OnCrucified", function()
 	isCrucifixed = true
 	LetPlayingSoundsFinish(activeSpawnedModel)
-	local womp = entity.Model or Workspace:WaitForChild("multimonster", 2)
+	local womp = entity.Model or Workspace:FindFirstChild("multimonster")
 
-	pcall(function()
-		for _, v in pairs(womp:GetDescendants()) do
-			if v:IsA("Sound") and v.IsPlaying then
-				v:Stop()
+	if womp then
+		pcall(function()
+			for _, v in ipairs(womp:GetDescendants()) do
+				if v:IsA("Sound") and v.IsPlaying then
+					v:Stop()
+				end
 			end
-		end
-	end)
+		end)
+	end
 end)
 
 entity:SetCallback("OnSpawned", function()
@@ -725,9 +726,9 @@ entity:SetCallback("OnSpawned", function()
 			"rbxassetid://12155335619", "rbxassetid://12145598814",
 			"rbxassetid://12146135062", "rbxassetid://11378285585",
 		}
-		while not isCrucifixed and part and part.Parent do
+		while not isCrucifixed and part and part.Parent and e and e.Parent do
 			for _, tex in ipairs(textures) do
-				if isCrucifixed or not (part and part.Parent) then break end
+				if isCrucifixed or not (part and part.Parent and e and e.Parent) then break end
 				e.Texture = tex
 				task.wait(0)
 			end
@@ -762,10 +763,11 @@ entity:SetCallback("OnStartMoving", function()
 		breaking.RollOffMaxDistance = 1000000000
 		breaking.Volume = 0
 		activeBreakingSound = breaking
+		pcall(function() Github:Destroy() end)
 
 		pcall(function()
-			local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-			if not isRemake and not isCrucifixed and not (curHum and curHum.Health <= 0) then
+			local checkHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if not isRemake and not isCrucifixed and not (checkHum and checkHum.Health <= 0) then
 				breaking:Play()
 			end
 		end)
@@ -774,6 +776,7 @@ entity:SetCallback("OnStartMoving", function()
 		conn = RunService.Heartbeat:Connect(function()
 			local character = LocalPlayer.Character
 			local hrp = character and character:FindFirstChild("HumanoidRootPart")
+			local targetHum = hrp and hrp.Parent and hrp.Parent:FindFirstChildOfClass("Humanoid")
 
 			local womp = entity.Model or Workspace:FindFirstChild("multimonster")
 			local ripe = womp and (womp:FindFirstChild("RushNew") or womp.PrimaryPart)
@@ -792,7 +795,7 @@ entity:SetCallback("OnStartMoving", function()
 				return
 			end
 
-			if isCrucifixed or not hrp or hrp.Parent:FindFirstChildOfClass("Humanoid").Health <= 0 then
+			if isCrucifixed or (targetHum and targetHum.Health <= 0) then
 				breaking.Looped = false
 				if conn then
 					conn:Disconnect()
@@ -846,8 +849,10 @@ entity:SetCallback("OnKillPlayer", function()
 		debounce = true
 		isJumpscaring = true
 
+		local prevWalkSpeed = humanoid and humanoid.WalkSpeed or 16
+
 		pcall(function()
-			for _, v in pairs(womp:GetDescendants()) do
+			for _, v in ipairs(womp:GetDescendants()) do
 				if v:IsA("Sound") and v.IsPlaying then
 					v:Stop()
 				end
@@ -884,12 +889,14 @@ entity:SetCallback("OnKillPlayer", function()
 					return
 				end
 				local Camera = Workspace.CurrentCamera
-				if wompwomp:IsA("Model") then
-					wompwomp:PivotTo(Camera.CFrame * CFrame.new(0, -0.5, -6))
-				elseif wompwomp:IsA("BasePart") then
-					wompwomp.CFrame = Camera.CFrame * CFrame.new(0, -0.5, -6)
+				if Camera then
+					if wompwomp:IsA("Model") then
+						wompwomp:PivotTo(Camera.CFrame * CFrame.new(0, -0.5, -6))
+					elseif wompwomp:IsA("BasePart") then
+						wompwomp.CFrame = Camera.CFrame * CFrame.new(0, -0.5, -6)
+					end
 				end
-				if humanoid then
+				if humanoid and humanoid.Health > 0 then
 					humanoid.WalkSpeed = 0
 				end
 			end)
@@ -942,6 +949,10 @@ entity:SetCallback("OnKillPlayer", function()
 			task.wait(0.5)
 			isJumpscaring = false
 
+			if humanoid and humanoid.Health > 0 then
+				humanoid.WalkSpeed = prevWalkSpeed
+			end
+
 			local fadeTween = TweenService:Create(jumpscareImg, TweenInfo.new(3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { ImageTransparency = 1 })
 
 			local function SafeCleanup()
@@ -971,7 +982,7 @@ entity:SetCallback("OnEnterRoom", function(room, firstTime)
 	BreakRoom(room)
 
 	local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-	if isCrucifixed or (curHum and curHum.Health <= 0) then return end
+	if isCrucifixed or isRemake or (curHum and curHum.Health <= 0) then return end
 	doorSound1:Play()
 	doorSound2:Play()
 end)
@@ -999,11 +1010,13 @@ entity:SetCallback("OnDespawned", function()
 	lighting.Saturation = 0.5
 
 	task.delay(7, function()
-		TweenService:Create(lighting, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			TintColor = Color3.fromRGB(255, 255, 255),
-			Contrast = 0,
-			Saturation = 0,
-		}):Play()
+		if lighting and lighting.Parent then
+			TweenService:Create(lighting, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				TintColor = Color3.fromRGB(255, 255, 255),
+				Contrast = 0,
+				Saturation = 0,
+			}):Play()
+		end
 	end)
 end)
 
