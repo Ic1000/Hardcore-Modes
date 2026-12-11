@@ -328,10 +328,13 @@ local function CanSeePlayer(maxRange)
 	return result and result.Instance and result.Instance:IsDescendantOf(char) or false
 end
 
+local reChaseCooldown = 0
+
 local function StartChasePlayer()
 	if isChasingPlayer or isDeactivated or hit or isBanishing or IsDeerHiddenRetro() then return end
+	if tick() < reChaseCooldown then return end
+
 	isChasingPlayer = true
-	hasEnteredChaseMode = true
 
 	if currentTween then
 		pcall(function() currentTween:Cancel() end)
@@ -345,7 +348,14 @@ local function StartChasePlayer()
 			return
 		end
 
-		if isBanishing or IsDeerHiddenRetro() then
+		if isBanishing then
+			StopChaseConnection()
+			return
+		end
+
+		-- Khi người chơi chui vào tủ: dừng chase để vòng lặp lộ trình bên dưới chạy tiếp
+		if IsDeerHiddenRetro() then
+			reChaseCooldown = tick() + 1.0
 			StopChaseConnection()
 			return
 		end
@@ -987,8 +997,26 @@ task.spawn(function()
 		end
 	end
 
-	for _, entry in ipairs(routeRooms) do
+			for _, entry in ipairs(routeRooms) do
 		moveToRoom(entry.model)
+	end
+
+	local currentRoom = GetRoomByIndex(value)
+	if not hit and not isDeactivated and currentRoom and currentRoom:FindFirstChild("RoomExit") then
+		while not hit and not isDeactivated do
+			waitIfPaused()
+			if hit or isDeactivated then break end
+
+			local curExitCF = currentRoom.RoomExit.CFrame
+			if (ambush.Position - curExitCF.Position).Magnitude <= 1.5 then
+				break
+			end
+
+			MoveToCFrameAtSpeed(curExitCF, patrolSpeed)
+			if not (isBanishing or (isChasingPlayer and not IsDeerHiddenRetro())) and (ambush.Position - curExitCF.Position).Magnitude <= 2.5 then
+				break
+			end
+		end
 	end
 
 	local nextroom = GetRoomByIndex(value + 1)
@@ -1009,7 +1037,7 @@ task.spawn(function()
 		end
 	end
 
-	if not hit and not isDeactivated and not hasEnteredChaseMode then
+	if not hit and not isDeactivated then
 		GiveDeerGodAchievement()
 		CleanupEntity()
 	end
