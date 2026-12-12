@@ -78,35 +78,6 @@ ConvertPart(obj)
 end)
 end
 
--- [SEEK CHASE THEME CHANGER] --
--- (Client-side only)
-
-local NEW_SOUND_ID = "rbxassetid://100034654657169"
-
-local function replaceSeekMusic(sound)
-if sound:IsA("Sound") then
-if sound.Name:lower():find("seek")
-or sound.SoundId:lower():find("seek")
-or sound.Name:lower():find("chase") then			
-sound.SoundId = NEW_SOUND_ID
-sound.Volume = 0.8
-sound.Looped = true
-warn("--[SEEK CHASE THEME CHANGED]--")
-end
-end
-end
-
--- scan existing sounds
-for _, obj in ipairs(game:GetDescendants()) do
-replaceSeekMusic(obj)
-end
-
--- for sounds added later
-game.DescendantAdded:Connect(function(obj)
-task.wait(0.1)
-replaceSeekMusic(obj)
-end)
-
 -- [MAIN LOOP] --
 while true do
 local currentRooms = Workspace:FindFirstChild("CurrentRooms")
