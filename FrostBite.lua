@@ -11,6 +11,26 @@ local RunService = game:GetService("RunService")
 local workspace = game:GetService("Workspace")
 local SoundService = game:GetService("SoundService")
 
+local function GetGitSound(GithubSnd, SoundName)
+	if not (writefile and isfile and getcustomasset and game.HttpGet) then return nil end
+	if not isfile(SoundName .. ".mp3") then
+		local success, content = pcall(function() return game:HttpGet(GithubSnd) end)
+		if success and content then
+			writefile(SoundName .. ".mp3", content)
+		else
+			return nil
+		end
+	end
+	local sound = Instance.new("Sound")
+	local getasset = getcustomasset or getsynasset
+	if getasset then
+		sound.SoundId = getasset(SoundName .. ".mp3")
+	end
+	return sound
+end
+
+local frostsound = GetGitSound("https://github.com/thelostw3r/ScriptsForMyModes/raw/refs/heads/main/AmbienceNear.mp3?raw=true", "frostactsound")
+
 local speed
 if getgenv().FasterTrouble then
 	speed = 6
@@ -220,10 +240,10 @@ shakeConnection = RunService.Heartbeat:Connect(function()
 end)
 
 -- ÂM THANH HOẠT ĐỘNG CỦA THỰC THỂ (CHUẨN BỊ ĐỂ BẬT SAU 2 GIÂY KHI TWEEN NHỎ DẦN)
-local activeSoundVolume = 1.5
+local activeSoundVolume = 10
 local activeSound = Instance.new("Sound")
 activeSound.Name = "Frostbite_ActiveSound"
-activeSound.SoundId = "rbxassetid://127072724991408"
+activeSound.SoundId = frostsound.SoundId
 activeSound.Volume = 0
 activeSound.Looped = true
 activeSound.Parent = entity
@@ -980,7 +1000,7 @@ task.spawn(function()
 			if hum and hum.Health > 0 then
 				local isProtected = IsLighterActive(chr)
 				if not isProtected and active then
-					hum:TakeDamage(5)
+					hum:TakeDamage(0)
 					pcall(function()
 						local stats = ReplicatedStorage:FindFirstChild("GameStats")
 						local playerStat = stats and stats:FindFirstChild("Player_" .. plr.Name)
