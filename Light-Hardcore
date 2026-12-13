@@ -1,228 +1,66 @@
--- Định nghĩa các dịch vụ và biến cần thiết để tránh lỗi nil
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local GameData = ReplicatedStorage:WaitForChild("GameData", 5)
-local latestRoom = GameData and GameData:WaitForChild("LatestRoom", 5)
+local LIGHT_ZAP_SOUND_ID = "rbxassetid://4398878054"
 
-local lightModel = nil
-pcall(function()
-    local assetId = "12543866876"
-    local obj = game:GetObjects("rbxassetid://" .. assetId)
-    if obj and obj[1] then 
-        lightModel = obj[1] 
-    else
-        lightModel = game:GetService("InsertService"):LoadAsset(tonumber(assetId))
-    end
-end)
+local function bindBulbZapSound(target)
+	if not target then
+		return
+	end
 
-if lightModel then 
-    for _, descendant in pairs(lightModel:GetDescendants()) do 
-        if descendant:IsA("PointLight") or descendant:IsA("SpotLight") or descendant:IsA("SurfaceLight") then 
-            descendant:Destroy()
-        end 
-    end 
-else 
-    warn("[Warning] Khong the tai Light Model tu Asset ID, bo qua phan den.")
-end 
+	local existingZap = target:FindFirstChild("BulbZap")
+	if existingZap and existingZap:IsA("Sound") then
+		existingZap.SoundId = LIGHT_ZAP_SOUND_ID
+	end
 
-local function processRoom(room)
-    if not lightModel then return end 
+	target.ChildAdded:Connect(function(newChild)
+		if newChild.Name == "BulbZap" and newChild:IsA("Sound") then
+			newChild.SoundId = LIGHT_ZAP_SOUND_ID
+		end
+	end)
+end
 
-    local function processLight(child)
-        -- Xử lý LightStand
-        if child.Name == "LightStand" then 
-            pcall(function()
-                local roomNum = latestRoom and latestRoom.Value or 0
-                if roomNum < 51 then 
-                    local cloneModel = lightModel:Clone()
-                    cloneModel:PivotTo(child:GetPivot())
-                    
-                    local pivotPart = cloneModel:FindFirstChild("Pivot")
-                    if pivotPart then pivotPart.Parent = child end 
-                    
-                    local fixture = child:WaitForChild("LightFixture", 5)
-                    if not fixture then return end 
+local function processLightSound(child)
+	if child.Name == "LightStand" then
+		local fixture = child:FindFirstChild("LightFixture")
+		if fixture then
+			bindBulbZapSound(fixture)
+		end
 
-                    local neon = fixture:WaitForChild("Neon", 5)
-                    local dust = cloneModel.LightFixture:WaitForChild("Dust", 5)
+		child.ChildAdded:Connect(function(newChild)
+			if newChild.Name == "LightFixture" then
+				bindBulbZapSound(newChild)
+			end
+		end)
+	elseif child.Name == "Chandelier" then
+		local stand = child:FindFirstChild("Stand")
+		if stand then
+			bindBulbZapSound(stand)
+		end
 
-                    if neon and dust then 
-                        dust.Parent = fixture 
-                        dust.CanCollide = false 
-                        dust.Neon.Part1 = neon 
+		child.ChildAdded:Connect(function(newChild)
+			if newChild.Name == "Stand" then
+				bindBulbZapSound(newChild)
+			end
+		end)
+	end
+end
 
-                        local lightNeon = cloneModel.LightFixture:WaitForChild("Neon")
-                        if lightNeon then
-                            for _, v in lightNeon:GetChildren() do v.Parent = neon end 
-                        end
+local function processRoomSound(room)
+	for _, descendant in ipairs(room:GetDescendants()) do
+		processLightSound(descendant)
+	end
 
-                        for _, v in pairs(fixture:GetDescendants()) do 
-                            if v:IsA("ParticleEmitter") or v:IsA("Beam") then 
-                                pcall(function() v.Enabled = fixture.Neon.CenterAttach.SpotLight.Enabled end)
-                            end 
-                        end 
-
-                        if fixture:FindFirstChild("BulbZap") then 
-                            fixture:FindFirstChild("BulbZap").SoundId = "rbxassetid://4398878054"
-                        end 
-
-                        fixture.ChildAdded:Connect(function(newChild)
-                            if newChild.Name == "BulbZap" then 
-                                newChild.SoundId = "rbxassetid://4398878054"
-                            end 
-                        end)
-
-                        local spotConn
-                        if fixture.Neon:FindFirstChild("CenterAttach") and fixture.Neon.CenterAttach:FindFirstChild("SpotLight") then
-                            spotConn = fixture.Neon.CenterAttach.SpotLight.Changed:Connect(function()
-                                local isBright = fixture.Neon.CenterAttach.SpotLight.Brightness > 0 
-                                local descendants = fixture:GetDescendants()
-                                
-                                for _, v in pairs(descendants) do 
-                                    if v:IsA("ParticleEmitter") or v:IsA("Beam") then 
-                                        v.Enabled = fixture.Neon.CenterAttach.SpotLight.Enabled and isBright 
-                                    end 
-                                end 
-                            end)
-                        end
-
-                        child.Destroying:Connect(function()
-                            if spotConn then spotConn:Disconnect() end 
-                        end)
-                    end 
-                    cloneModel:Destroy()
-                else 
-                    if roomNum < 90 then 
-                        child:Destroy()
-                    end 
-                end 
-            end)
-        end 
-
-        -- Xử lý Chandelier
-        if child.Name == "Chandelier" then 
-            pcall(function()
-                local cloneModel = lightModel:Clone()
-                cloneModel:PivotTo(child:GetPivot())
-
-                local sourceFixture = cloneModel:WaitForChild("LightFixture", 5)
-                local targetFixture = child:WaitForChild("LightFixture", 5)
-
-                if sourceFixture and targetFixture then 
-                    local sourceNeon = sourceFixture:WaitForChild("Neon", 5)
-                    local targetNeon = targetFixture:WaitForChild("Neon", 5)
-
-                    if sourceNeon and targetNeon then 
-                        pcall(function()
-                            if sourceNeon:FindFirstChild("Bright sh idfk") then
-                                sourceNeon:FindFirstChild("Bright sh idfk").CFrame = CFrame.new(-0.062, 1.065, 0.092, 1, 0, 0, 0, 1, 0, 0, 0, 1)
-                                sourceNeon:FindFirstChild("Bright sh idfk").Parent = targetNeon 
-                            end
-                            if sourceNeon:FindFirstChild("Glow") then
-                                sourceNeon.Glow.CFrame = CFrame.new(-0.062, 1.065, 0.092, 1, 0, 0, 0, 1, 0, 0, 0, 1)
-                                sourceNeon.Glow.Parent = targetNeon 
-                            end
-                            if sourceNeon:FindFirstChild("atachm") then
-                                sourceNeon.atachm.CFrame = CFrame.new(-0.062, 1.065, 0.092, 1, 0, 0, 0, 1, 0, 0, 0, 1)
-                                sourceNeon.atachm.Parent = targetNeon 
-                            end
-                            if sourceNeon:FindFirstChild("King attachment the second") then
-                                sourceNeon:FindFirstChild("King attachment the second").Parent = targetNeon 
-                            end
-                        end)
-
-                        if sourceFixture:FindFirstChild("Dust") then
-                            sourceFixture.Dust.Neon.Part1 = targetNeon 
-                            sourceFixture.Dust.CanCollide = false 
-                            sourceFixture.Dust.Parent = targetFixture 
-                        end
-
-                        if child:FindFirstChild("Stand") and child:FindFirstChild("Stand"):FindFirstChild("BulbZap") then 
-                            child:FindFirstChild("Stand"):FindFirstChild("BulbZap").SoundId = "rbxassetid://4398878054"
-                        end 
-
-                        if child:FindFirstChild("Stand") then 
-                            child:FindFirstChild("Stand").ChildAdded:Connect(function(newChild)
-                                if newChild.Name == "BulbZap" then 
-                                    newChild.SoundId = "rbxassetid://4398878054"
-                                end 
-                            end)
-                        end 
-
-                        local targetSpot = targetFixture:FindFirstChild("SpotLight")
-                        if targetSpot then
-                            for _, v in pairs(targetFixture:GetDescendants()) do 
-                                if v:IsA("ParticleEmitter") or v:IsA("Beam") then 
-                                    pcall(function() v.Enabled = targetSpot.Enabled end)
-                                end 
-                            end 
-
-                            local spotConn
-                            spotConn = targetSpot.Changed:Connect(function()
-                                local isBright = targetSpot.Brightness > 0 
-                                local descendants = targetFixture:GetDescendants()
-
-                                for _, v in pairs(descendants) do 
-                                    if v:IsA("ParticleEmitter") or v:IsA("Beam") then 
-                                        v.Enabled = targetSpot.Enabled and isBright 
-                                    end 
-                                end 
-                            end)
-
-                            child.Destroying:Connect(function()
-                                if spotConn then spotConn:Disconnect() end 
-                            end)
-                        end
-                    end 
-                end 
-                cloneModel:Destroy()
-            end)
-        end 
-    end 
-
-    for _, descendant in pairs(room:GetDescendants()) do 
-        processLight(descendant)
-    end 
-
-    local roomConn
-    roomConn = room.DescendantAdded:Connect(processLight)
-    room.Destroying:Connect(function()
-        if roomConn then roomConn:Disconnect() end
-    end)
-end 
+	local conn = room.DescendantAdded:Connect(processLightSound)
+	room.Destroying:Connect(function()
+		if conn then
+			conn:Disconnect()
+		end
+	end)
+end
 
 local currentRooms = workspace:FindFirstChild("CurrentRooms")
 if currentRooms then
-    for _, room in pairs(currentRooms:GetChildren()) do 
-        processRoom(room)
-    end 
+	for _, room in ipairs(currentRooms:GetChildren()) do
+		processRoomSound(room)
+	end
 
-    currentRooms.ChildAdded:Connect(function(room)
-        processRoom(room)
-    end)
-end
-
--- Xử lý hiệu ứng Ambience_Dark
-if workspace:FindFirstChild("Ambience_Dark") then 
-    workspace.Ambience_Dark.Played:Connect(function()
-        task.wait(0.01)
-        pcall(function()
-            if latestRoom and currentRooms then
-                local currentRoomObj = currentRooms:FindFirstChild(tostring(latestRoom.Value))
-                if currentRoomObj then 
-                    if currentRoomObj:FindFirstChild("Assets") and currentRoomObj.Assets:FindFirstChild("Light_Fixtures") then 
-                        currentRoomObj.Assets:FindFirstChild("Light_Fixtures"):Destroy()
-                    end 
-                    for _, v in ipairs(currentRoomObj:GetDescendants()) do 
-                        if v.Name == "LightStand" then 
-                            v:Destroy()
-                        end 
-                    end 
-                end 
-            end
-
-            workspace.Ambience_Dark:Stop()
-            game.Lighting.FogStart = 10 
-            game.Lighting.FogEnd = 10000000 
-        end)
-    end)
+	currentRooms.ChildAdded:Connect(processRoomSound)
 end
