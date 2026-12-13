@@ -42,6 +42,7 @@ local maxRebounds = 5
 local reboundCount = 0
 local isJumpscaring = false
 local isBanished = false
+local isAbortedByEvent = false
 local completedFullCycleAndDestroyed = false
 local speed = env.FasterTrouble and 1.4 or 1.8
 
@@ -56,6 +57,44 @@ local CrucifixColors = {
 	["guiding"] = Color3.fromRGB(137, 207, 255),
 	["curious"] = Color3.fromRGB(255, 227, 137),
 }
+
+-- ====== KIỂM TRA SEEK VÀ PHÒNG 50 / 100 ======
+local function IsSeekOrBossRoomActive(): boolean
+	if workspace:FindFirstChild("SeekMoving") or workspace:FindFirstChild("SeekMovingNewClone") then
+		return true
+	end
+
+	local latestVal
+	pcall(function()
+		latestVal = ReplicatedStorage:FindFirstChild("GameData")
+			and ReplicatedStorage.GameData:FindFirstChild("LatestRoom")
+			and ReplicatedStorage.GameData.LatestRoom.Value
+	end)
+
+	if latestVal == 50 or latestVal == 100 or tostring(latestVal) == "50" or tostring(latestVal) == "100" then
+		return true
+	end
+
+	local roomsFolder = workspace:FindFirstChild("CurrentRooms")
+	if roomsFolder and (roomsFolder:FindFirstChild("50") or roomsFolder:FindFirstChild("100")) then
+		return true
+	end
+
+	return false
+end
+
+local activeCleanupFn = nil
+local function AbortReboundForEvent()
+	if isAbortedByEvent or isBanished then return end
+	isAbortedByEvent = true
+	isJumpscaring = false
+	completedFullCycleAndDestroyed = false
+	if activeCleanupFn then
+		pcall(activeCleanupFn)
+		activeCleanupFn = nil
+	end
+	ReleaseReboundLock()
+end
 
 -- ====== UTILS & AUDIO ======
 local function GitAud(soundgit, filename)
@@ -74,6 +113,7 @@ local function GitAud(soundgit, filename)
 end
 
 local function CustomGitSound(soundlink, vol, filename)
+	if isAbortedByEvent or IsSeekOrBossRoomActive() then return end
 	pcall(function()
 		local sound = Instance.new("Sound")
 		sound.SoundId = GitAud(soundlink, filename)
@@ -89,7 +129,7 @@ end
 -- Camera Shake Setup
 local cameraShaker = require(ReplicatedStorage:WaitForChild("CameraShaker"))
 local camShake = cameraShaker.new(Enum.RenderPriority.Camera.Value, function(cf)
-	if not isBanished then
+	if not isBanished and not isAbortedByEvent then
 		Camera.CFrame = Camera.CFrame * cf
 	end
 end)
@@ -219,7 +259,6 @@ local function HasLineOfSightToCharacter(origin: Vector3?, char: Model?, maxRang
 	local head = char:FindFirstChild("Head") :: BasePart?
 	if not hrp and not head then return false end
 
-	-- Nếu đang chui trong tủ thì dừng kiểm tra tia giết ngay
 	if IsCharacterHidden(char, hrp) then
 		return false
 	end
@@ -295,7 +334,7 @@ end
 
 -- ====== THÀNH TỰU KHI REBOUND ĐI HẾT VÒNG VÀ DESTROY ======
 local function GiveReboundAchievement()
-	if isBanished or not completedFullCycleAndDestroyed then return end
+	if isBanished or isAbortedByEvent or not completedFullCycleAndDestroyed then return end
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildWhichIsA("Humanoid")
 	if not hum or hum.Health <= 0 then return end
@@ -594,12 +633,23 @@ end
 
 -- ====== MOVEMENT & JUMPSCARE LOGIC ======
 local function MoveRebound(isFinalRebound)
-	if isBanished then return false end
+	if isBanished or isAbortedByEvent then return false end
+	if IsSeekOrBossRoomActive() then
+		AbortReboundForEvent()
+		return false
+	end
+
 	isJumpscaring = false
 
 	local s = LoadCustomInstance("rbxassetid://12254145022", workspace)
-	s.Name = "Rebound"
 	if not s then return false end
+	s.Name = "Rebound"
+
+	if isAbortedByEvent or IsSeekOrBossRoomActive() then
+		s:Destroy()
+		AbortReboundForEvent()
+		return false
+	end
 
 	local entity = s:FindFirstChild("Rebound") or s.PrimaryPart or s:FindFirstChildWhichIsA("BasePart")
 	if not entity then
@@ -619,11 +669,11 @@ local function MoveRebound(isFinalRebound)
 		movingSound:Play()
 	end)
 
-local function IsPlayerCrucified(char)
-	if LocalPlayer:GetAttribute("Crucified") == true then return true end
-	if char and char:GetAttribute("Crucified") == true then return true end
-	return false
-end
+	local function IsPlayerCrucified(char)
+		if LocalPlayer:GetAttribute("Crucified") == true then return true end
+		if char and char:GetAttribute("Crucified") == true then return true end
+		return false
+	end
 
 	local gruh = workspace:WaitForChild("CurrentRooms")
 	local latestRoomVal = ReplicatedStorage.GameData.LatestRoom.Value
@@ -642,8 +692,6 @@ end
 		end
 	end
 
-	task.wait(1.1)
-
 	local activeTween = nil
 	local function StopActiveTween()
 		if activeTween then
@@ -653,7 +701,37 @@ end
 	end
 
 	local killCheckConnection
+	local function CleanupCurrentEntity()
+		if killCheckConnection then
+			killCheckConnection:Disconnect()
+			killCheckConnection = nil
+		end
+		StopActiveTween()
+		if s and s.Parent then
+			s:Destroy()
+		end
+	end
+
+	activeCleanupFn = CleanupCurrentEntity
+
+	if IsSeekOrBossRoomActive() then
+		AbortReboundForEvent()
+		return false
+	end
+
+	task.wait(1.1)
+
+	if isAbortedByEvent or IsSeekOrBossRoomActive() then
+		AbortReboundForEvent()
+		return false
+	end
+
 	killCheckConnection = RunService.Heartbeat:Connect(function()
+		if isAbortedByEvent or IsSeekOrBossRoomActive() then
+			AbortReboundForEvent()
+			return
+		end
+
 		if isBanished or not entity or not entity.Parent then
 			if killCheckConnection then killCheckConnection:Disconnect() end
 			return
@@ -663,13 +741,10 @@ end
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if not char or not hrp then return end
 
-		-- Đang núp trong tủ thì bỏ qua hoàn toàn kiểm tra raycast giết/rung mạnh
-		-- 1. Đang núp trong tủ thật thì bỏ qua hoàn toàn
 		if IsCharacterHidden(char, hrp) then return end
 
 		local dist = (entity.Position - hrp.Position).Magnitude
 
-		-- 2. Đang cầm Thánh Giá (Crucified == true) -> Ngừng gây sát thương và ăn Thánh Giá
 		if CrucifixSettings.Enabled
 			and IsPlayerCrucified(char)
 			and dist <= CrucifixSettings.Range
@@ -690,7 +765,6 @@ end
 			return
 		end
 
-		-- 3. Rung camera & Jumpscare gây sát thương như bình thường
 		if dist <= 60 then
 			camShake:Start()
 			camShake:ShakeOnce(17, 6, 0.1, 1)
@@ -736,7 +810,7 @@ end
 			jumpscareSound:Play()
 
 			task.spawn(function()
-				while isJumpscaring and not isBanished and ReboundJs.Parent do
+				while isJumpscaring and not isBanished and not isAbortedByEvent and ReboundJs.Parent do
 					Static.Image = "rbxassetid://236543215"
 					Static.Rotation = 0
 					task.wait(0.004)
@@ -755,7 +829,7 @@ end
 				TweenService:Create(ReboundImg, TweenInfo.new(0.5), { Size = JSSIZE.Size, Position = JSSIZE.Position }):Play()
 
 				task.wait(0.3)
-				if not isBanished and not IsCharacterHidden(char, hrp) then
+				if not isBanished and not isAbortedByEvent and not IsCharacterHidden(char, hrp) then
 					local hum = char:FindFirstChildWhichIsA("Humanoid")
 					if hum then
 						hum.Health = 0
@@ -791,17 +865,27 @@ end
 	end)
 
 	local function MoveAlongCFrame(targetCF)
-		if isBanished or not entity or not entity.Parent then return false end
+		if isBanished or isAbortedByEvent or IsSeekOrBossRoomActive() or not entity or not entity.Parent then
+			if IsSeekOrBossRoomActive() then AbortReboundForEvent() end
+			return false
+		end
 		activeTween = TweenService:Create(entity, TweenInfo.new(speed, Enum.EasingStyle.Sine), { CFrame = targetCF })
 		activeTween:Play()
 		activeTween.Completed:Wait()
 		activeTween = nil
+		if isAbortedByEvent or IsSeekOrBossRoomActive() then
+			AbortReboundForEvent()
+			return false
+		end
 		return not isBanished
 	end
 
 	if directionType == "ExitToEntrance" then
 		for i = latestRoomVal, 1, -1 do
-			if isBanished then return false end
+			if isBanished or isAbortedByEvent or IsSeekOrBossRoomActive() then
+				if IsSeekOrBossRoomActive() then AbortReboundForEvent() end
+				return false
+			end
 			local room = gruh:FindFirstChild(i)
 			if room and room:FindFirstChild("RoomEntrance") then
 				if not MoveAlongCFrame(room.RoomEntrance.CFrame) then return false end
@@ -809,7 +893,10 @@ end
 		end
 	else
 		for i = 1, latestRoomVal + 1 do
-			if isBanished then return false end
+			if isBanished or isAbortedByEvent or IsSeekOrBossRoomActive() then
+				if IsSeekOrBossRoomActive() then AbortReboundForEvent() end
+				return false
+			end
 			local room = gruh:FindFirstChild(i)
 			if room and room:FindFirstChild("RoomExit") then
 				if not MoveAlongCFrame(room.RoomExit.CFrame) then return false end
@@ -818,13 +905,16 @@ end
 	end
 
 	if killCheckConnection then killCheckConnection:Disconnect() end
-	if isBanished then return false end
+	if isBanished or isAbortedByEvent then return false end
 
 	if entity and entity:IsA("BasePart") then
 		entity.Anchored = false
 		entity.CanCollide = false
 	end
-	Debris:AddItem(s, 2)
+	if s and s.Parent then
+		s:Destroy()
+	end
+	activeCleanupFn = nil
 
 	if isFinalRebound then
 		completedFullCycleAndDestroyed = true
@@ -836,7 +926,13 @@ end
 local function RunReboundSequence()
 	isBanished = false
 	isJumpscaring = false
+	isAbortedByEvent = false
 	completedFullCycleAndDestroyed = false
+
+	if IsSeekOrBossRoomActive() then
+		AbortReboundForEvent()
+		return
+	end
 
 	CustomGitSound("https://github.com/Anctarus7105/Custom-Sounds/raw/main/ReboundWarning.mp3", 5, "reboundspawn")
 
@@ -844,6 +940,10 @@ local function RunReboundSequence()
 	Warn.TintColor = Color3.fromRGB(65, 138, 255)
 	Warn.Saturation = -0.7
 	Warn.Contrast = 0.2
+
+	activeCleanupFn = function()
+		if Warn and Warn.Parent then Warn:Destroy() end
+	end
 
 	TweenService:Create(Warn, TweenInfo.new(15), {
 		TintColor = Color3.fromRGB(255, 255, 255),
@@ -855,20 +955,39 @@ local function RunReboundSequence()
 	camShake:ShakeOnce(10, 3, 0.1, 6, 2, 0.5)
 
 	task.wait(5)
+	if isAbortedByEvent or IsSeekOrBossRoomActive() then
+		AbortReboundForEvent()
+		return
+	end
+
 	reboundCount = 0
 	local currentMax = maxRebounds
 
-	if not isBanished then
+	if not isBanished and not isAbortedByEvent then
 		pcall(MoveRebound, currentMax == 0)
 	end
 
-	while currentMax > 0 and not isBanished do
+	while currentMax > 0 and not isBanished and not isAbortedByEvent do
+		if IsSeekOrBossRoomActive() then
+			AbortReboundForEvent()
+			return
+		end
 		ReplicatedStorage.GameData.LatestRoom.Changed:Wait()
-		if isBanished then break end
+		if isBanished or isAbortedByEvent or IsSeekOrBossRoomActive() then
+			AbortReboundForEvent()
+			return
+		end
 		task.wait(2)
-		if isBanished then break end
+		if isBanished or isAbortedByEvent or IsSeekOrBossRoomActive() then
+			AbortReboundForEvent()
+			return
+		end
 		currentMax = currentMax - 1
 		pcall(MoveRebound, currentMax == 0)
+	end
+
+	if isAbortedByEvent then
+		return
 	end
 
 	task.wait(5)
@@ -889,7 +1008,43 @@ local function RunReboundSequence()
 	ReleaseReboundLock()
 end
 
+-- Theo dõi theo thời gian thực khi Seek xuất hiện hoặc vào phòng 50/100
+local descendantConn
+descendantConn = workspace.DescendantAdded:Connect(function(desc)
+	if isAbortedByEvent or isBanished then
+		if descendantConn then descendantConn:Disconnect() end
+		return
+	end
+	if desc.Name == "SeekMoving" or desc.Name == "SeekMovingNewClone" or desc.Name == "50" or desc.Name == "100" then
+		if IsSeekOrBossRoomActive() then
+			if descendantConn then descendantConn:Disconnect() end
+			AbortReboundForEvent()
+		end
+	end
+end)
+
+local latestRoomConn
+pcall(function()
+	local latestRoomObj = ReplicatedStorage:FindFirstChild("GameData")
+		and ReplicatedStorage.GameData:FindFirstChild("LatestRoom")
+	if latestRoomObj then
+		latestRoomConn = latestRoomObj:GetPropertyChangedSignal("Value"):Connect(function()
+			if isAbortedByEvent or isBanished then
+				if latestRoomConn then latestRoomConn:Disconnect() end
+				return
+			end
+			if IsSeekOrBossRoomActive() then
+				if latestRoomConn then latestRoomConn:Disconnect() end
+				AbortReboundForEvent()
+			end
+		end)
+	end
+end)
+
 local okRun, errRun = pcall(RunReboundSequence)
+if descendantConn then descendantConn:Disconnect() end
+if latestRoomConn then latestRoomConn:Disconnect() end
+
 if not okRun then
 	ReleaseReboundLock()
 	warn("[Rebound] Lỗi thực thi:", errRun)
