@@ -1000,7 +1000,7 @@ task.spawn(function()
 			if hum and hum.Health > 0 then
 				local isProtected = IsLighterActive(chr)
 				if not isProtected and active then
-					hum:TakeDamage(0)
+					hum:TakeDamage(5)
 					pcall(function()
 						local stats = ReplicatedStorage:FindFirstChild("GameStats")
 						local playerStat = stats and stats:FindFirstChild("Player_" .. plr.Name)
