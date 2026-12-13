@@ -489,6 +489,31 @@ ContentProvider:PreloadAsync({ customScream }, function()
 	end
 end)
 
+local SCREAM_SOUND_NAMES = {
+	["BEGIN SCREAM CLOSE"] = true,
+	["Far Scream"] = true,
+	["Close Scream"] = true,
+	["BEGIN SCREAM FAR"] = true,
+}
+
+local function ApplyPreloadedScreamToModel(targetModel)
+	if not targetModel or not customScream or not customScream.SoundId or customScream.SoundId == "" then
+		return
+	end
+
+	for _, desc in ipairs(targetModel:GetDescendants()) do
+		if desc:IsA("Sound") and SCREAM_SOUND_NAMES[desc.Name] then
+			pcall(function()
+				desc.SoundId = customScream.SoundId
+				desc.Volume = math.max(desc.Volume, 3)
+				if not desc.IsLoaded then
+					ContentProvider:PreloadAsync({ desc })
+				end
+			end)
+		end
+	end
+end
+
 local achievementGiver = loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Custom%20Achievements/Source.lua"))()
 
 if ((getgenv and getgenv().MultimonsterAchievementGiven) or _G.MultimonsterAchievementGiven) == nil then
@@ -683,12 +708,23 @@ entity:SetCallback("OnCrucified", function()
 end)
 
 entity:SetCallback("OnSpawned", function()
-	isCrucifixed = false
+		isCrucifixed = false
 	entityLastPosition = nil
 	activeSpawnedModel = entity.Model or Workspace:WaitForChild("multimonster", 5)
 
 	local part = activeSpawnedModel
 	if not part then return end
+
+	ApplyPreloadedScreamToModel(part)
+
+	part.DescendantAdded:Connect(function(desc)
+		if desc:IsA("Sound") and SCREAM_SOUND_NAMES[desc.Name] and customScream and customScream.SoundId ~= "" then
+			pcall(function()
+				desc.SoundId = customScream.SoundId
+				desc.Volume = math.max(desc.Volume, 3)
+			end)
+		end
+	end)
 
 	local object = part:WaitForChild("RushNew", 5)
 	if not object then return end
