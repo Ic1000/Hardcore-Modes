@@ -31,7 +31,7 @@ local entity = Spawner:Create({
 	Lights = {
 		Flicker = {
 			Enabled = true,
-			Duration = 0.5
+			Duration = 5
 		},
 		Shatter = false,
 		Repair = false
