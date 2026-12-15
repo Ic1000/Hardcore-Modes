@@ -1,142 +1,156 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local SoundService = game:GetService("SoundService")
+local Debris = game:GetService("Debris")
+local Workspace = game:GetService("Workspace")
+
 local env = (getgenv and getgenv()) or _G
 local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
 
-env.OgHungerNewSpawner = nil
+local ROOT = "https://github.com/RegularVynixu/DOORS-Entity-Spawner-V2/raw/main"
 
-local success, Spawner = pcall(function()
-	return loadstring(game:HttpGet("https://raw.githubusercontent.com/Ic1000/Misc/refs/heads/main/Oghungerspawner"))()
+local function loadCustomInstance(pathOrId: string): Instance?
+	if typeof(pathOrId) ~= "string" or pathOrId == "" then
+		return nil
+	end
+
+	if LoadCustomInstance then
+		local ok, inst = pcall(LoadCustomInstance, pathOrId)
+		if ok and typeof(inst) == "Instance" then
+			return inst
+		end
+	end
+
+	if string.find(pathOrId, "http", 1, true) == 1 then
+		local fileName = "cease_asset_" .. tostring(#pathOrId) .. "_" .. tostring(os.clock()):gsub("%.", "") .. ".rbxm"
+		if isfile and writefile and (getcustomasset or getsynasset) then
+			local okWrite = pcall(function()
+				writefile(fileName, game:HttpGet(pathOrId))
+			end)
+			if okWrite and isfile(fileName) then
+				local okAsset, assetId = pcall(getcustomasset or getsynasset, fileName)
+				if okAsset and assetId then
+					local okObj, objs = pcall(function()
+						return game:GetObjects(assetId)
+					end)
+					if okObj and objs and objs[1] then
+						return objs[1]
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	local assetIdStr = pathOrId
+	if not string.find(assetIdStr, "rbxassetid://", 1, true) then
+		assetIdStr = "rbxassetid://" .. assetIdStr
+	end
+
+	local ok, objs = pcall(function()
+		return game:GetObjects(assetIdStr)
+	end)
+	if ok and objs and objs[1] then
+		return objs[1]
+	end
+	return nil
+end
+
+local localPlayer = Players.LocalPlayer
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+local currentRooms = Workspace:WaitForChild("CurrentRooms") :: Folder
+local remotesFolder = ReplicatedStorage:WaitForChild("RemotesFolder") :: Folder
+local gameStats = ReplicatedStorage:WaitForChild("GameStats") :: Folder
+local gameData = ReplicatedStorage:WaitForChild("GameData", 10) :: Folder
+
+local function getMainGame()
+	local mainUI = playerGui:FindFirstChild("MainUI")
+	local initiator = mainUI and mainUI:FindFirstChild("Initiator")
+	local mainGameMod = initiator and initiator:FindFirstChild("Main_Game")
+	if mainGameMod and mainGameMod:IsA("ModuleScript") then
+		local ok, mod = pcall(require, mainGameMod)
+		if ok and typeof(mod) == "table" then
+			return mod
+		end
+	end
+	return {}
+end
+
+local mainGame = getMainGame()
+local camShakerModule
+pcall(function()
+	camShakerModule = require(ReplicatedStorage:WaitForChild("CameraShaker", 5))
 end)
 
-if not success or not Spawner then
-	warn("[Spawner Error] Không thể tải OgHungerNewSpawner!")
-	return
-end
+local repentanceAsset = loadCustomInstance(ROOT .. "/Assets/Repentance.rbxm")
 
-local speed
-if env.FasterTrouble then
-	speed = 100
-else
-	speed = 50
-end
+local crucifixTypes = {
+	["guiding"] = { Color = Color3.fromRGB(137, 207, 255) },
+	["curious"] = { Color = Color3.fromRGB(255, 227, 137) },
+}
 
-local ceaseAsset = isRemake
-	and "https://github.com/reboundplayz/Doors-Fixed-Modes/raw/refs/heads/main/ceasebro.rbxm"
-	or "rbxassetid://12262854624"
+local deathTypes = {
+	["Yellow"] = { "yellow", "curious" },
+	["Blue"] = { "blue", "guiding" },
+}
 
-local ceaseHeightOffset = isRemake and -1.5 or -3
-
-local entity = Spawner:Create({
-	Entity = {
-		Name = "Cease",
-		Asset = ceaseAsset,
-		HeightOffset = ceaseHeightOffset
-	},
-	Lights = {
-		Flicker = {
-			Enabled = false,
-			Duration = 1
-		},
-		Shatter = false,
-		Repair = false
-	},
-	Earthquake = {
-		Enabled = false
-	},
-	Spawned = {
-		ChangeColorWhenSpawn = false,
-		Rainbow = false,
-		Color = Color3.fromRGB(0, 85, 255)
-	},
-	CameraShake = {
+local ceaseConfig = {
+	Name = "Cease",
+	Asset = "rbxassetid://12262854624",
+	HeightOffset = 3,
+	MoveSpeed = env.FasterTrouble and 100 or 40,
+	DamageRange = 40,
+	Crucifix = {
 		Enabled = true,
-		Range = 100,
-		Values = {1.5, 40, 0.1, 0.1}
-	},
-	Movement = {
-		Speed = speed,
-		SpeedFast = 100,
-		MoveFastNotEnter = false,
-		IsMoveWhenWHere = false,
-		Delay = 0,
-		Reversed = false,
-		EndWhenEnterLatestRoom = false,
-		EndDelay = 0,
-
-		ReboundMoving = false,
-		TweenSecond = 1.5,
-
-		ReboundMoveStyle = false,
-		ReboundStyleTimes = 5,
-		ReboundStyleSound = "rbxassetid://9114221327",
-		ReboundStyleVolume = 5,
-		ReboundStyleDelay = 2,
-		IsMoveBackWardAndMore = false,
-
-		FasterAndFaster = false,
-		ChasePlayerWhenSee = false,
-		SpeedWhenChase = 35,
-
-		GlitchMove = false,
-		GlitchMoveSoundId = "rbxassetid://0",
-
-		Fakeout = {
-			Enabled = false,
-			RandomFakeout = false,
-			EndSound = "rbxassetid://0",
-			EndDelay = 2,
-			SpeedMultiplier = 1
-		}
-	},
-	Jumpscare = {
-		Enabled = false
-	},
-	Rebounding = {
-		Enabled = false,
-		Type = "Ambush",
-		Min = 1,
-		Max = 1,
-		Delay = 2
-	},
-	Damage = {
-		Enabled = true,
-		KillOnMove = true,
 		Range = 40,
-		Amount = 125,
-		Cooldown = 1,
-		IgnoreHiding = false
-	},
-	Crucifixion = {
 		Type = "Guiding",
-		Enabled = true,
-		Range = 40,
 		Resist = false,
-		Break = true
 	},
 	Death = {
 		Type = "Guiding",
-		Hints = {"You just died to Cease...", "It sees through movement and can see anyone through a wardrobe.", "Maybe don't hide?", "I hope to see you here again."},
-		Cause = "Cease"
-	}
-})
+		Hints = {
+			"You just died to Cease...",
+			"It sees through movement and can see anyone through a wardrobe.",
+			"Maybe don't hide?",
+			"I hope to see you here again.",
+		},
+		Cause = "Cease",
+	},
+}
 
-if not entity then
-	warn("[Spawner Error] Không thể tạo entity Cease!")
-	return
+local lavenderColor = Color3.new(0.454902, 0.529412, 1)
+local lightTweenInfo = TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local function ensureNodes(roomInstance: Instance?)
+	if not roomInstance then
+		return
+	end
+	for _, desc in ipairs(roomInstance:GetDescendants()) do
+		if desc:IsA("Folder") and desc.Name == "PathfindNodes" then
+			if desc.Parent and not desc.Parent:FindFirstChild("Nodes") then
+				local nodesClone = desc:Clone()
+				nodesClone.Name = "Nodes"
+				nodesClone.Parent = desc.Parent
+			end
+		end
+	end
 end
 
----====== CUSTOM SYSTEM & VARIABLES ======---
+for _, room in ipairs(currentRooms:GetChildren()) do
+	ensureNodes(room)
+end
 
-local TweenService = game:GetService("TweenService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Players = game:GetService("Players")
-local SoundService = game:GetService("SoundService")
+currentRooms.ChildAdded:Connect(function(child)
+	task.wait(0.2)
+	ensureNodes(child)
+end)
 
-local LocalPlayer = Players.LocalPlayer
-local lavenderColor = Color3.new(0.454902, 0.529412, 1)
-local tweenInfo = TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-local function setupModelCollisionListener(model)
-	if not model then return end
+local function setupModelCollisionListener(model: Instance?)
+	if not model then
+		return
+	end
 	for _, desc in ipairs(model:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			desc.CanCollide = false
@@ -147,136 +161,680 @@ local function setupModelCollisionListener(model)
 end
 
 local function changeLightColors()
-	local currentRoom = workspace:FindFirstChild("CurrentRooms")
-	if currentRoom then
-		for _, room in ipairs(currentRoom:GetChildren()) do
-			for _, desc in ipairs(room:GetDescendants()) do
-				if desc:IsA("Light") then
-					TweenService:Create(desc, tweenInfo, {Color = lavenderColor}):Play()
-				elseif desc:IsA("BasePart") and (desc.Name == "Light" or desc.Name == "Neon" or desc.Name == "Bulb") then
-					TweenService:Create(desc, tweenInfo, {Color = lavenderColor}):Play()
-				end
+	for _, room in ipairs(currentRooms:GetChildren()) do
+		for _, desc in ipairs(room:GetDescendants()) do
+			if desc:IsA("Light") then
+				TweenService:Create(desc, lightTweenInfo, { Color = lavenderColor }):Play()
+			elseif desc:IsA("BasePart") and (desc.Name == "Light" or desc.Name == "Neon" or desc.Name == "Bulb") then
+				TweenService:Create(desc, lightTweenInfo, { Color = lavenderColor }):Play()
 			end
 		end
 	end
 end
 
----====== CLEAN CALLBACKS ======---
-entity:SetCallback("OnCrucified", function(entityModel)
-	local model = entityModel or (entity and entity.Model) or workspace:FindFirstChild("Cease")
+local function hasEquipped(name: string): (boolean, Tool?)
+	local char = localPlayer.Character
+	if not char then
+		return false, nil
+	end
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool and (tool.Name == name or tool:HasTag(name)) then
+		return true, tool
+	end
+	return false, nil
+end
 
-	if model then
-		local repentSound = model:FindFirstChild("Repent", true)
-		if repentSound and repentSound:IsA("Sound") then
-			pcall(function()
-				repentSound.Parent = SoundService
-				repentSound:Play()
+local function triggerDeathHintsAndCause(hints: { string }, deathType: string, cause: string)
+	if #hints > 0 then
+		task.spawn(function()
+			local deathGui = playerGui:FindFirstChild("MainUI") and playerGui.MainUI:FindFirstChild("Death")
+			if deathGui then
+				deathGui:GetPropertyChangedSignal("Visible"):Wait()
+			end
 
-				repentSound.Ended:Connect(function()
-					if repentSound and repentSound.Parent then
-						repentSound:Destroy()
+			local colour
+			for name, values in next, deathTypes do
+				if table.find(values, string.lower(deathType)) then
+					colour = name
+					break
+				end
+			end
+			if not colour then
+				local musicFolder = playerGui:FindFirstChild("MainUI")
+					and playerGui.MainUI:FindFirstChild("Initiator")
+					and playerGui.MainUI.Initiator:FindFirstChild("Main_Game")
+					and playerGui.MainUI.Initiator.Main_Game:FindFirstChild("Health")
+					and playerGui.MainUI.Initiator.Main_Game.Health:FindFirstChild("Music")
+				if musicFolder then
+					for _, c in ipairs(musicFolder:GetChildren()) do
+						if string.lower(c.Name) == string.lower(deathType) then
+							colour = c.Name
+							break
+						end
+					end
+				end
+			end
+			if not colour then
+				colour = "Blue"
+			end
+
+			if firesignal and remotesFolder:FindFirstChild("DeathHint") then
+				pcall(function()
+					firesignal(remotesFolder.DeathHint.OnClientEvent, hints, colour)
+				end)
+			end
+		end)
+	end
+
+	if typeof(cause) == "string" and cause ~= "" then
+		pcall(function()
+			local pStats = gameStats:FindFirstChild("Player_" .. localPlayer.Name)
+			if pStats and pStats:FindFirstChild("Total") and pStats.Total:FindFirstChild("DeathCause") then
+				pStats.Total.DeathCause.Value = cause
+			end
+		end)
+	end
+end
+
+local function onCrucifiedCallback(entityModel: Model?)
+	local model = entityModel or Workspace:FindFirstChild(ceaseConfig.Name)
+	if not model then
+		return
+	end
+	local repentSound = model:FindFirstChild("Repent", true)
+	if repentSound and repentSound:IsA("Sound") then
+		pcall(function()
+			repentSound.Parent = SoundService
+			repentSound:Play()
+			repentSound.Ended:Connect(function()
+				if repentSound and repentSound.Parent then
+					repentSound:Destroy()
+				end
+			end)
+		end)
+	end
+end
+
+local function crucifixCease(ceaseModel: Model, anchorPart: BasePart, state: { Banished: boolean, Killed: boolean })
+	if not repentanceAsset then
+		warn("[Cease Crucifix] Repentance asset not loaded.")
+		return
+	end
+
+	local char = localPlayer.Character
+	local entityPivot = anchorPart:GetPivot()
+
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	local excludeList = { ceaseModel }
+	if char then
+		table.insert(excludeList, char)
+	end
+	rayParams.FilterDescendantsInstances = excludeList
+
+	local groundResult = Workspace:Raycast(entityPivot.Position, Vector3.new(0, -1000, 0), rayParams)
+	if not groundResult then
+		return
+	end
+
+	state.Banished = true
+	ceaseModel:SetAttribute("BeingBanished", true)
+	ceaseModel:SetAttribute("Paused", true)
+	task.spawn(onCrucifiedCallback, ceaseModel)
+
+	local resist = ceaseConfig.Crucifix.Resist == true
+	local activeMainGame = getMainGame()
+	local shaker = (activeMainGame and activeMainGame.camShaker) or (mainGame and mainGame.camShaker)
+	local activeShake = shaker and shaker:StartShake(5, 20, 2, Vector3.zero)
+
+	local repentance = repentanceAsset:Clone()
+	local crucifix = repentance:FindFirstChild("Crucifix")
+	local handle = crucifix and crucifix:FindFirstChild("Handle")
+	local pentagram = repentance:FindFirstChild("Pentagram")
+	local entityPart = repentance:FindFirstChild("Entity")
+
+	if not (crucifix and handle and pentagram and entityPart) then
+		repentance:Destroy()
+		state.Banished = false
+		ceaseModel:SetAttribute("BeingBanished", false)
+		ceaseModel:SetAttribute("Paused", false)
+		return
+	end
+
+	local sound = handle:FindFirstChild(resist and "SoundFail" or "Sound")
+
+	repentance:PivotTo(CFrame.new(groundResult.Position))
+	if char then
+		crucifix:PivotTo(char:GetPivot())
+	end
+	entityPart.CFrame = entityPivot
+	repentance.Parent = Workspace
+
+	if sound and sound:IsA("Sound") then
+		sound:Play()
+	end
+
+	local function waitUntil(t: number)
+		if not (sound and sound:IsA("Sound")) then
+			task.wait(math.max(t, 0.1))
+			return
+		end
+		repeat
+			RunService.RenderStepped:Wait()
+		until sound.TimePosition >= t or not sound.Playing or not repentance.Parent
+	end
+
+	local function fadeOut()
+		for _, v in ipairs(pentagram:GetChildren()) do
+			if v.Name == "BeamFlat" then
+				task.delay(v:GetAttribute("Delay") or 0, function()
+					if v and v.Parent then
+						TweenService:Create(
+							v,
+							TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+							{ Brightness = 0 }
+						):Play()
 					end
 				end)
-			end)
+			elseif v.Name == "BeamChain" then
+				TweenService:Create(
+					v,
+					TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+					{ Brightness = 0 }
+				):Play()
+			end
 		end
 	end
-end)
 
-entity:SetCallback("OnSpawned", function()
-	changeLightColors()
+	local typeKey = string.lower(tostring(ceaseConfig.Crucifix.Type or "guiding"))
+	local typeData = crucifixTypes[typeKey] or crucifixTypes.guiding
+	local color = typeData.Color
+
+	for _, v in next, repentance:QueryDescendants(".GiveMeColor") do
+		if v:IsA("Light") or v:IsA("BasePart") then
+			v.Color = color
+		elseif v:IsA("ParticleEmitter") or v:IsA("Beam") then
+			v.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, color),
+				ColorSequenceKeypoint.new(1, color),
+			})
+		end
+	end
 
 	task.spawn(function()
-		local entityModel = workspace:WaitForChild("Cease", 5)
-		if entityModel then
-			setupModelCollisionListener(entityModel)
+		if not resist then
+			while entityPart.Parent and ceaseModel.Parent do
+				ceaseModel:PivotTo(entityPart.CFrame)
+				RunService.RenderStepped:Wait()
+			end
+			if ceaseModel.Parent then
+				ceaseModel:Destroy()
+			end
 		end
 	end)
-end)
 
-entity:SetCallback("OnStartMoving", function()
-	local entityModel = workspace:FindFirstChild("Cease")
-	if entityModel then
-		setupModelCollisionListener(entityModel)
-	end
-end)
-
-entity:SetCallback("OnEnterRoom", function(room: Model, firstTime: boolean)
-	changeLightColors()
-
-	local entityModel = workspace:FindFirstChild("Cease")
-	if entityModel then
-		setupModelCollisionListener(entityModel)
+	if pentagram:FindFirstChild("Circle") then
+		TweenService:Create(
+			pentagram.Circle,
+			TweenInfo.new(2, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
+			{ CFrame = pentagram.Circle.CFrame - Vector3.new(0, 25, 0) }
+		):Play()
+		task.delay(2, function()
+			if pentagram.Circle and pentagram.Circle.Parent then
+				pentagram.Circle:Destroy()
+			end
+		end)
 	end
 
-	-- Bỏ qua hiệu ứng đóng băng phòng khi bật Remake
-	if isRemake or not room then return end
+	local currentChar = localPlayer.Character
+	if currentChar and handle:FindFirstChild("BodyPosition") then
+		handle.BodyPosition.Position = (currentChar:GetPivot() * CFrame.new(1, 4, -6)).Position
+	end
 
-	-- ====== CEASE FREEZE EFFECT ======
-	task.spawn(function()
-		local originalStates = {}
-		local disabledInteractions = {}
-		local frostColor = Color3.fromRGB(155, 215, 255)
-		local meltTime = 10
-		local meltTweenInfo = TweenInfo.new(meltTime, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+	if handle:FindFirstChild("BodyAngularVelocity") then
+		TweenService:Create(
+			handle.BodyAngularVelocity,
+			TweenInfo.new(4, Enum.EasingStyle.Cubic, Enum.EasingDirection.In),
+			{ AngularVelocity = Vector3.new(0, 40, 0) }
+		):Play()
+	end
 
-		for _, desc in ipairs(room:GetDescendants()) do
-			if desc:IsA("BasePart") and desc.Name ~= "Light" and desc.Name ~= "Neon" and desc.Name ~= "Bulb" then
-				originalStates[desc] = {
-					Color = desc.Color,
-					Material = desc.Material
-				}
-				desc.Color = frostColor
-				desc.Material = Enum.Material.Ice
-			elseif desc:IsA("ProximityPrompt") or desc:IsA("ClickDetector") then
-				if desc.Enabled == true then
-					disabledInteractions[desc] = true
-					desc.Enabled = false
+	task.delay(3, function()
+		if handle and handle:FindFirstChild("Shards") then
+			for _, shard in next, handle.Shards:GetChildren() do
+				shard.CollisionGroup = "NoPlayer"
+				shard.CanCollide = true
+				if shard:FindFirstChild("Weld") then
+					shard.Weld:Destroy()
 				end
-			end
-		end
-
-		for part, original in pairs(originalStates) do
-			if part and part.Parent then
-				TweenService:Create(part, meltTweenInfo, {Color = original.Color}):Play()
-			end
-		end
-
-		task.wait(meltTime)
-
-		for part, original in pairs(originalStates) do
-			if part and part.Parent then
-				part.Material = original.Material
-			end
-		end
-
-		for interaction, _ in pairs(disabledInteractions) do
-			if interaction and interaction.Parent then
-				interaction.Enabled = true
+				shard.AssemblyAngularVelocity = Vector3.zero
 			end
 		end
 	end)
-end)
 
-entity:SetCallback("OnDespawning", function()
-	pcall(function()
-		local currentRooms = workspace:FindFirstChild("CurrentRooms")
-		local latestRoomVal = ReplicatedStorage:WaitForChild("GameData"):WaitForChild("LatestRoom").Value
-		if currentRooms then
-			local latestRoom = currentRooms:FindFirstChild(tostring(latestRoomVal))
-			if latestRoom and latestRoom:FindFirstChild("Door") then
-				local clientOpen = latestRoom.Door:FindFirstChild("ClientOpen")
-				if clientOpen then
-					if clientOpen:IsA("RemoteEvent") then
-						clientOpen:FireServer()
-					elseif clientOpen:IsA("RemoteFunction") then
-						clientOpen:InvokeServer()
+	if not resist then
+		TweenService:Create(
+			entityPart,
+			TweenInfo.new(3, Enum.EasingStyle.Elastic, Enum.EasingDirection.In),
+			{ CFrame = entityPart.CFrame + Vector3.new(0, 2, 0) }
+		):Play()
+	end
+
+	task.spawn(function()
+		waitUntil(2.625)
+
+		if pentagram:FindFirstChild("Base") and pentagram.Base:FindFirstChild("LightAttach") and pentagram.Base.LightAttach:FindFirstChild("LightBright") then
+			TweenService:Create(
+				pentagram.Base.LightAttach.LightBright,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 5, Range = 40 }
+			):Play()
+		end
+		if handle:FindFirstChild("Light") then
+			TweenService:Create(
+				handle.Light,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 11.25, Range = 30 }
+			):Play()
+		end
+
+		task.wait(1.5)
+
+		if pentagram:FindFirstChild("Base") and pentagram.Base:FindFirstChild("LightAttach") and pentagram.Base.LightAttach:FindFirstChild("LightBright") then
+			TweenService:Create(
+				pentagram.Base.LightAttach.LightBright,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 0, Range = 0 }
+			):Play()
+		end
+		if handle:FindFirstChild("Light") then
+			TweenService:Create(
+				handle.Light,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 0, Range = 0 }
+			):Play()
+		end
+
+		if not resist then
+			if handle:FindFirstChild("Light") then
+				TweenService:Create(
+					handle.Light,
+					TweenInfo.new(1, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+					{ Brightness = 15, Range = 40 }
+				):Play()
+			end
+			if activeShake then
+				activeShake:StartFadeOut(3)
+			end
+			fadeOut()
+			if handle:FindFirstChild("BodyAngularVelocity") then
+				TweenService:Create(
+					handle.BodyAngularVelocity,
+					TweenInfo.new(3, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out),
+					{ AngularVelocity = Vector3.zero }
+				):Play()
+			end
+		end
+	end)
+
+	if not resist then
+		waitUntil(2.5)
+		TweenService:Create(
+			entityPart,
+			TweenInfo.new(3, Enum.EasingStyle.Back, Enum.EasingDirection.In),
+			{ CFrame = entityPart.CFrame - Vector3.new(0, 50, 0) }
+		):Play()
+
+		for _, s in next, ceaseModel:QueryDescendants("Sound") do
+			if s:GetAttribute("VolumeIgnore") then
+				continue
+			end
+			TweenService:Create(
+				s,
+				TweenInfo.new(3, Enum.EasingStyle.Back, Enum.EasingDirection.In),
+				{ Volume = 0 }
+			):Play()
+		end
+
+		waitUntil(6.75)
+	else
+		waitUntil(4)
+		if handle:FindFirstChild("BodyAngularVelocity") then
+			TweenService:Create(
+				handle.BodyAngularVelocity,
+				TweenInfo.new(3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+				{ AngularVelocity = Vector3.zero }
+			):Play()
+		end
+		if pentagram:FindFirstChild("Base") and pentagram.Base:FindFirstChild("LightAttach") and pentagram.Base.LightAttach:FindFirstChild("LightBright") then
+			TweenService:Create(
+				pentagram.Base.LightAttach.LightBright,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 0, Range = 0, Color = Color3.fromRGB(255, 116, 130) }
+			):Play()
+		end
+		if handle:FindFirstChild("Light") then
+			TweenService:Create(
+				handle.Light,
+				TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),
+				{ Brightness = 0, Range = 0, Color = Color3.fromRGB(255, 116, 130) }
+			):Play()
+		end
+		if activeShake then
+			activeShake:StartFadeOut(3)
+		end
+
+		task.spawn(function()
+			local colorVal = Instance.new("Color3Value")
+			colorVal.Value = color
+			local tween = TweenService:Create(colorVal, TweenInfo.new(0.5, Enum.EasingStyle.Sine), {
+				Value = Color3.fromRGB(255, 116, 130),
+			})
+			tween:Play()
+			while tween.PlaybackState == Enum.PlaybackState.Playing do
+				for _, d in next, repentance:GetDescendants() do
+					if d.ClassName == "Beam" then
+						d.Color = ColorSequence.new({
+							ColorSequenceKeypoint.new(0, colorVal.Value),
+							ColorSequenceKeypoint.new(1, colorVal.Value),
+						})
+					elseif d.Name == "Glow" then
+						d.Color = colorVal.Value
+					end
+				end
+				task.wait()
+			end
+			colorVal:Destroy()
+		end)
+
+		waitUntil(9.625)
+	end
+
+	if handle:FindFirstChild("Glow") then
+		TweenService:Create(handle.Glow, TweenInfo.new(1), {
+			Size = handle.Glow.Size * 3,
+			Transparency = 1,
+		}):Play()
+	end
+	if pentagram:FindFirstChild("Base") and pentagram.Base:FindFirstChild("LightAttach") and pentagram.Base.LightAttach:FindFirstChild("LightBright") then
+		TweenService:Create(pentagram.Base.LightAttach.LightBright, TweenInfo.new(1), {
+			Brightness = 0,
+			Range = 0,
+		}):Play()
+	end
+	if handle:FindFirstChild("Light") then
+		TweenService:Create(handle.Light, TweenInfo.new(1), {
+			Brightness = 0,
+			Range = 0,
+		}):Play()
+	end
+
+	if not resist then
+		if handle:FindFirstChild("ExplodeParticle") and handle.ExplodeParticle:IsA("ParticleEmitter") then
+			handle.ExplodeParticle:Emit(math.random(20, 30))
+		end
+		if shaker then
+			shaker:ShakeOnce(7.5, 7.5, 0.25, 1.5)
+		end
+	else
+		state.Banished = false
+		ceaseModel:SetAttribute("BeingBanished", false)
+		ceaseModel:SetAttribute("Paused", false)
+		fadeOut()
+	end
+
+	task.delay(5, function()
+		if repentance and repentance.Parent then
+			repentance:Destroy()
+		end
+	end)
+end
+
+local function spawnCease()
+	if Workspace:FindFirstChild("SeekMovingNewClone") or currentRooms:FindFirstChild("50") then
+		warn("[Cease] Cannot spawn during Seek chase or Door 50 Figure room.")
+		return
+	end
+
+	local ceaseModel = loadCustomInstance(ceaseConfig.Asset)
+	if not ceaseModel or not ceaseModel:IsA("Model") then
+		warn("[Cease] Failed to load Cease model asset:", tostring(ceaseConfig.Asset))
+		return
+	end
+
+	ceaseModel.Name = ceaseConfig.Name
+	local anchorPart = ceaseModel.PrimaryPart or ceaseModel:FindFirstChildWhichIsA("BasePart", true)
+	if not anchorPart then
+		warn("[Cease] No BasePart found inside Cease model.")
+		ceaseModel:Destroy()
+		return
+	end
+
+	ceaseModel.PrimaryPart = anchorPart
+	anchorPart.Anchored = true
+	anchorPart.CanCollide = false
+	setupModelCollisionListener(ceaseModel)
+
+	for _, desc in ipairs(ceaseModel:GetDescendants()) do
+		if desc:IsA("ParticleEmitter") or desc:IsA("PointLight") or desc:IsA("Beam") then
+			desc.Enabled = true
+		end
+	end
+
+	local latestRoomNum = (gameData and gameData:FindFirstChild("LatestRoom") and gameData.LatestRoom.Value) or 0
+	local startRoomIndex = latestRoomNum
+	for i = 1, latestRoomNum do
+		if currentRooms:FindFirstChild(tostring(i)) then
+			startRoomIndex = i
+			break
+		end
+	end
+
+	local heightOffsetVec = Vector3.new(0, ceaseConfig.HeightOffset, 0)
+	local startRoom = currentRooms:FindFirstChild(tostring(startRoomIndex))
+	if startRoom then
+		ensureNodes(startRoom)
+		if startRoom:FindFirstChild("RoomEntrance") and startRoom.RoomEntrance:IsA("BasePart") then
+			ceaseModel:PivotTo(startRoom.RoomEntrance.CFrame + heightOffsetVec)
+		else
+			local nodes = startRoom:FindFirstChild("Nodes")
+			if nodes and nodes:FindFirstChild("1") and nodes["1"]:IsA("BasePart") then
+				ceaseModel:PivotTo(nodes["1"].CFrame + heightOffsetVec)
+			end
+		end
+	end
+
+	ceaseModel.Parent = Workspace
+	changeLightColors()
+
+	local camShake
+	if camShakerModule then
+		camShake = camShakerModule.new(Enum.RenderPriority.Camera.Value, function(shakeCf)
+			local curCam = Workspace.CurrentCamera
+			if curCam then
+				curCam.CFrame = curCam.CFrame * shakeCf
+			end
+		end)
+		camShake:Start()
+		camShake:Shake(camShakerModule.Presets.Earthquake)
+	end
+
+	if anchorPart:FindFirstChild("Silence") and anchorPart.Silence:IsA("Sound") then
+		anchorPart.Silence:Play()
+	end
+	if anchorPart:FindFirstChild("Rush") and anchorPart.Rush:IsA("Sound") then
+		anchorPart.Rush.Volume = 10
+		anchorPart.Rush.RollOffMinDistance = 2
+		anchorPart.Rush.RollOffMaxDistance = 150
+		anchorPart.Rush.Pitch = 0.1
+		anchorPart.Rush:Play()
+		TweenService:Create(anchorPart.Rush, TweenInfo.new(6), { Volume = 0.8 }):Play()
+	end
+
+	local state = {
+		Banished = false,
+		Killed = false,
+	}
+	local alreadyDetected = false
+
+	local function canSeeCharacter(character: Model, maxDistance: number): boolean
+		if alreadyDetected or not character or not character:FindFirstChild("HumanoidRootPart") then
+			return false
+		end
+		local origin = anchorPart.Position
+		local targetPos = character.HumanoidRootPart.Position
+		local delta = targetPos - origin
+		if delta.Magnitude == 0 or delta.Magnitude > maxDistance then
+			return false
+		end
+
+		local rayParams = RaycastParams.new()
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+		rayParams.FilterDescendantsInstances = { ceaseModel, character }
+
+		local rayResult = Workspace:Raycast(origin, delta.Unit * maxDistance, rayParams)
+		if rayResult == nil then
+			alreadyDetected = true
+			return true
+		end
+		return false
+	end
+
+	task.spawn(function()
+		task.wait(3)
+
+		while anchorPart and anchorPart.Parent and ceaseModel.Parent and not state.Killed do
+			task.wait(0.2)
+			if state.Banished or ceaseModel:GetAttribute("BeingBanished") or ceaseModel:GetAttribute("Paused") then
+				continue
+			end
+
+			local character = localPlayer.Character
+			local humanoid = character and character:FindFirstChildWhichIsA("Humanoid")
+			local hrp = character and character:FindFirstChild("HumanoidRootPart")
+
+			if humanoid and hrp and humanoid.Health > 0 then
+				local distToPlayer = (anchorPart.Position - hrp.Position).Magnitude
+				if camShake and distToPlayer < 80 then
+					camShake:ShakeOnce(6, 66, 0, 2, 1, 6)
+				end
+
+				-- Check Crucifix trước khi bắt người chơi
+				if ceaseConfig.Crucifix.Enabled and distToPlayer <= ceaseConfig.Crucifix.Range then
+					local hasTool, tool = hasEquipped("Crucifix")
+					if hasTool and tool then
+						tool:Destroy()
+						crucifixCease(ceaseModel, anchorPart, state)
+						break
+					end
+				end
+
+				-- Cơ chế check di chuyển (MoveDirection) kết hợp nấp hoặc tầm nhìn
+				local isMoving = humanoid.MoveDirection.Magnitude > 0.05
+				if isMoving and distToPlayer <= ceaseConfig.DamageRange then
+					if character:GetAttribute("Hiding") == true or canSeeCharacter(character, ceaseConfig.DamageRange) then
+						state.Killed = true
+
+						if anchorPart:FindFirstChild("Rush") and anchorPart.Rush:IsA("Sound") then
+							anchorPart.Rush:Stop()
+						end
+
+						if replicatesignal and localPlayer.Kill then
+							pcall(function()
+								replicatesignal(localPlayer.Kill)
+							end)
+						else
+							humanoid.Health = 0
+						end
+
+						triggerDeathHintsAndCause(
+							ceaseConfig.Death.Hints,
+							ceaseConfig.Death.Type,
+							ceaseConfig.Death.Cause
+						)
+						break
 					end
 				end
 			end
 		end
 	end)
-end)
 
----====== Run Entity ======---
+	local currentLatestRoom = (gameData and gameData:FindFirstChild("LatestRoom") and gameData.LatestRoom.Value) or startRoomIndex
+	for roomIdx = startRoomIndex, currentLatestRoom do
+		if state.Killed or state.Banished or not ceaseModel.Parent then
+			break
+		end
 
-entity:Run(true)
+		local room = currentRooms:FindFirstChild(tostring(roomIdx))
+		if room then
+			ensureNodes(room)
+			changeLightColors()
+			setupModelCollisionListener(ceaseModel)
+
+			local nodes = room:FindFirstChild("Nodes")
+			if nodes and #nodes:GetChildren() > 0 then
+				for nodeIdx = 1, #nodes:GetChildren() do
+					if state.Killed or state.Banished or not ceaseModel.Parent then
+						break
+					end
+					local node = nodes:FindFirstChild(tostring(nodeIdx))
+					if node and node:IsA("BasePart") then
+						local dist = (anchorPart.Position - node.Position).Magnitude
+						local duration = math.max(dist / ceaseConfig.MoveSpeed, 0.05)
+						local moveTween = TweenService:Create(
+							anchorPart,
+							TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+							{ CFrame = node.CFrame + heightOffsetVec }
+						)
+						moveTween:Play()
+						moveTween.Completed:Wait()
+					end
+				end
+			elseif room:FindFirstChild("RoomExit") and room.RoomExit:IsA("BasePart") then
+				if not (state.Killed or state.Banished or not ceaseModel.Parent) then
+					local dist = (anchorPart.Position - room.RoomExit.Position).Magnitude
+					local duration = math.max(dist / ceaseConfig.MoveSpeed, 0.05)
+					local moveTween = TweenService:Create(
+						anchorPart,
+						TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+						{ CFrame = room.RoomExit.CFrame + heightOffsetVec }
+					)
+					moveTween:Play()
+					moveTween.Completed:Wait()
+				end
+			end
+		end
+	end
+
+	if not state.Banished and ceaseModel.Parent then
+		pcall(function()
+			local latestVal = (gameData and gameData:FindFirstChild("LatestRoom") and gameData.LatestRoom.Value)
+			if latestVal then
+				local latestRoomModel = currentRooms:FindFirstChild(tostring(latestVal))
+				if latestRoomModel and latestRoomModel:FindFirstChild("Door") then
+					local clientOpen = latestRoomModel.Door:FindFirstChild("ClientOpen")
+					if clientOpen then
+						if clientOpen:IsA("RemoteEvent") then
+							clientOpen:FireServer()
+						elseif clientOpen:IsA("RemoteFunction") then
+							clientOpen:InvokeServer()
+						end
+					end
+				end
+			end
+		end)
+
+		anchorPart.Anchored = false
+		anchorPart.CanCollide = false
+		task.wait(2)
+		Debris:AddItem(ceaseModel, 1)
+	end
+
+	if camShake then
+		pcall(function()
+			camShake:Stop()
+		end)
+	end
+end
+
+spawnCease()
