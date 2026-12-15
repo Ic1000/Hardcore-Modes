@@ -172,6 +172,67 @@ local function changeLightColors()
 	end
 end
 
+local function applyCeaseFreeze(room: Instance?)
+	if isRemake or not room or not room:IsA("Instance") then
+		return
+	end
+	if room:GetAttribute("CeaseFroze") then
+		return
+	end
+	room:SetAttribute("CeaseFroze", true)
+
+	task.spawn(function()
+		local originalParts = {}
+		local disabledPrompts = {}
+		local frostColor = Color3.fromRGB(155, 215, 255)
+		local meltTime = 10
+		local meltTweenInfo = TweenInfo.new(meltTime, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+
+		for _, desc in ipairs(room:GetDescendants()) do
+			if desc:IsA("BasePart")
+				and desc.Name ~= "Light"
+				and desc.Name ~= "Neon"
+				and desc.Name ~= "Bulb"
+				and desc.Name ~= "Collision"
+			then
+				originalParts[desc] = {
+					Color = desc.Color,
+					Material = desc.Material,
+				}
+				desc.Color = frostColor
+				desc.Material = Enum.Material.Ice
+			elseif (desc:IsA("ProximityPrompt") or desc:IsA("ClickDetector")) and desc.Enabled then
+				disabledPrompts[desc] = true
+				desc.Enabled = false
+			end
+		end
+
+		for part, orig in pairs(originalParts) do
+			if part and part.Parent then
+				TweenService:Create(part, meltTweenInfo, { Color = orig.Color }):Play()
+			end
+		end
+
+		task.wait(meltTime)
+
+		for part, orig in pairs(originalParts) do
+			if part and part.Parent then
+				part.Material = orig.Material
+			end
+		end
+
+		for promptOrClick in pairs(disabledPrompts) do
+			if promptOrClick and promptOrClick.Parent then
+				promptOrClick.Enabled = true
+			end
+		end
+
+		if room and room.Parent then
+			room:SetAttribute("CeaseFroze", nil)
+		end
+	end)
+end
+
 local function hasEquipped(name: string): (boolean, Tool?)
 	local char = localPlayer.Character
 	if not char then
@@ -646,6 +707,8 @@ local function spawnCease()
 
 	ceaseModel.Parent = Workspace
 	changeLightColors()
+	-- Ngay sau changeLightColors() lúc mới spawn:
+applyCeaseFreeze(startRoom)
 
 	local camShake
 	if camShakerModule then
@@ -766,10 +829,13 @@ local function spawnCease()
 		end
 
 		local room = currentRooms:FindFirstChild(tostring(roomIdx))
-		if room then
-			ensureNodes(room)
-			changeLightColors()
-			setupModelCollisionListener(ceaseModel)
+
+-- Bên trong vòng lặp for roomIdx = startRoomIndex, currentLatestRoom do:
+if room then
+	ensureNodes(room)
+	changeLightColors()
+	applyCeaseFreeze(room)
+	setupModelCollisionListener(ceaseModel)
 
 			local nodes = room:FindFirstChild("Nodes")
 			if nodes and #nodes:GetChildren() > 0 then
