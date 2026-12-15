@@ -348,7 +348,7 @@ local function GiveReboundAchievement()
 				Title = "Out Of Many Rebound..",
 				Desc = "I will come back..or not..",
 				Reason = "Survive and Encounter Rebound..",
-				Image = "rbxassetid://13856279697"
+				Image = "rbxassetid://121233622730273"
 			}
 			pcall(function()
 				if typeof(achievementGiver) == "function" then
