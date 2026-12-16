@@ -25,10 +25,49 @@ local function IncrementDeathCountOnce()
 	return env.MisDeathCount
 end
 
-local function DetectKillerEntity()
-	if type(env.LastKiller) == "string" and env.LastKiller ~= "" then
-		return env.LastKiller
+local function MatchKnownEntity(rawText)
+	if typeof(rawText) ~= "string" or rawText == "" then
+		return nil
 	end
+	local lower = rawText:lower()
+	for entityName in pairs(EntityLines) do
+		if lower:find(entityName:lower(), 1, true) then
+			return entityName
+		end
+	end
+	if lower:find("multi") or lower:find("a-60") or lower:find("a60") then
+		return "Multimonster"
+	end
+	return nil
+end
+
+local function DetectDeathCause()
+	if type(env.LastDeathCause) == "string" and env.LastDeathCause ~= "" then
+		local matched = MatchKnownEntity(env.LastDeathCause)
+		if matched then
+			return matched
+		end
+	end
+
+	local statsFolder = ReplicatedStorage:FindFirstChild("GameStats")
+	local playerStats = statsFolder and statsFolder:FindFirstChild("Player_" .. LocalPlayer.Name)
+	local totalStats = playerStats and playerStats:FindFirstChild("Total")
+	local deathCauseObj = totalStats and totalStats:FindFirstChild("DeathCause")
+	if deathCauseObj then
+		local matched = MatchKnownEntity(tostring(deathCauseObj.Value))
+		if matched then
+			return matched
+		end
+	end
+
+	for entityName in pairs(EntityLines) do
+		if Workspace:FindFirstChild(entityName) then
+			return entityName
+		end
+	end
+
+	return nil
+end
 
 	local knownEntities = {
 		"Rebound", "Cease", "Frostbite", "Silence", "Multimonster",
@@ -443,9 +482,8 @@ local function RunScript(bgType)
 	end
 
 	local currentDeaths = IncrementDeathCountOnce()
-	local killerEntity = DetectKillerEntity()
-	-- Reset LastKiller sau khi đã đọc để lần chết sau không bị dính lại nếu không có thực thể mới
-	env.LastKiller = nil
+		local killerEntity = DetectDeathCause()
+	env.LastDeathCause = nil
 
 	Camera.FieldOfView = 120
 	local fovConn = Camera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
