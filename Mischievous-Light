@@ -8,6 +8,40 @@ local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local Remotes = ReplicatedStorage:WaitForChild("RemotesFolder")
 local Camera = Workspace.CurrentCamera
+local env = (getgenv and getgenv()) or _G
+
+-- Ghi nhận số lần chết trên genv để giữ qua các lượt trên cùng client
+if type(env.MisDeathCount) ~= "number" then
+	env.MisDeathCount = 0
+end
+
+local deathSessionCounted = false
+local function IncrementDeathCountOnce()
+	if deathSessionCounted then
+		return env.MisDeathCount
+	end
+	deathSessionCounted = true
+	env.MisDeathCount = (env.MisDeathCount or 0) + 1
+	return env.MisDeathCount
+end
+
+local function DetectKillerEntity()
+	if type(env.LastKiller) == "string" and env.LastKiller ~= "" then
+		return env.LastKiller
+	end
+
+	local knownEntities = {
+		"Rebound", "Cease", "Frostbite", "Silence", "Multimonster",
+		"Ripper", "Shocker", "DeerGod", "Dread", "A-90", "A-200"
+	}
+	for _, name in ipairs(knownEntities) do
+		if Workspace:FindFirstChild(name) then
+			return name
+		end
+	end
+
+	return nil
+end
 
 local DeathTypes = {
 	["Yellow"] = { "yellow", "curious" },
@@ -59,7 +93,7 @@ local function DeathHint(hints, deathType)
 end
 
 local deathActive = true
-local activeDeathType = nil -- "Blue" hoặc "Yellow"
+local activeDeathType = nil
 local stopDeath = function() end
 
 local function GetDeathBackgroundType(obj)
@@ -121,7 +155,6 @@ local function Process(model)
 
 	processed[model] = true
 
-	-- Mặc định / Blue: chỉnh sang biểu tượng & đèn đỏ của Mischievous Light
 	bigLight.CFrame = bigLight.CFrame * CFrame.new(0, -25, 0)
 	bigLight.Size = bigLight.Size * 3
 
@@ -226,7 +259,6 @@ for _, desc in ipairs(Camera:GetDescendants()) do
 	end
 end
 
--- Tải nhạc chết cho cả Blue (mặc định) và Yellow
 local MainUI = PlayerGui:WaitForChild("MainUI")
 local MainGame = MainUI:WaitForChild("Initiator"):WaitForChild("Main_Game")
 local Health = MainGame:WaitForChild("Health")
@@ -260,7 +292,8 @@ if yellowSound then
 end
 gitSoundTemp:Destroy()
 
-local MischievousLines = {
+-- Kho thoại chung
+local GeneralLines = {
 	"Are you stupid? It literally gave you a whole second to react.",
 	"Oh, look who's on the floor again. Pathetic.",
 	"Did you close your eyes or just forget how to move?",
@@ -279,17 +312,124 @@ local MischievousLines = {
 	"You keep coming back expecting a different result with the same mistakes.",
 }
 
-local function PickRandomLines(pool, minCount, maxCount)
-	local copy = table.clone(pool)
+-- Thoại riêng từng thực thể (trộn chung với GeneralLines, không cố định 1 câu)
+local EntityLines = {
+	["Rebound"] = {
+		"Rebound came back and you still didn't hide?",
+		"It rebounds every room—if you celebrate early, you're dead.",
+		"Seriously, Rebound isn't even subtle when it turns around.",
+	},
+	["Cease"] = {
+		"Cease told you to stop moving. Are you stupid or just deaf?",
+		"One twitch when Cease is near and you're flat on the floor.",
+		"Freeze when it calls—moving gets you deleted.",
+	},
+	["Frostbite"] = {
+		"Frostbite froze you solid. Did you forget warmth exists?",
+		"Too slow in the cold and Frostbite claims another one.",
+		"Keep moving or find cover before the chill catches you.",
+	},
+	["Silence"] = {
+		"Silence got you? Even when it's right there in the quiet?",
+		"When everything goes silent, don't let your guard drop.",
+		"Silence punishes players who stop paying attention.",
+	},
+	["Multimonster"] = {
+		"Too many faces, too little brain from you.",
+		"Multimonster made a mess out of you—again.",
+		"Don't panic just because there's more noise than usual.",
+	},
+	["Ripper"] = {
+		"Ripper tore right through you. Hiding late never works.",
+		"When Ripper approaches, get out of sight immediately.",
+		"Ripper doesn't wait for slow reactions.",
+	},
+	["Shocker"] = {
+		"Shocker zapped you for staring? Are you stupid?",
+		"Look away when Shocker shows up—staring is a bad habit.",
+		"Shocker loves players who freeze and stare.",
+	},
+	["DeerGod"] = {
+		"DeerGod stared you down and you just stood there?",
+		"Don't linger in the open when DeerGod is stalking.",
+		"DeerGod makes every mistake look twice as foolish.",
+	},
+	["Dread"] = {
+		"Dread caught you taking too long. Move faster.",
+		"Dread doesn't care how comfortable you feel in a room.",
+		"Stop wasting time in one spot before Dread finds you.",
+	},
+	["A-90"] = {
+		"A-90 popped up and you couldn't even stop in time?",
+		"One tap or one wrong move on A-90 and it's over.",
+		"A-90 tests reflexes—yours failed.",
+	},
+	["A-200"] = {
+		"A-200 came rushing in and you didn't hide fast enough.",
+		"When A-200 roars closer, a closet is your only friend.",
+		"A-200 doesn't miss someone standing in plain sight.",
+	},
+}
+
+-- Câu thoại biến thiên theo tổng số lần chết trên genv
+local function GetDeathCountLines(deaths)
+	if deaths <= 1 then
+		return {
+			"First death already? Welcome to the floor.",
+			"Only your first time dying and it's already this messy.",
+		}
+	elseif deaths <= 3 then
+		return {
+			string.format("Death #%d. You're starting to make this a habit.", deaths),
+			string.format("Already %d deaths? Maybe pay attention this time.", deaths),
+		}
+	elseif deaths <= 6 then
+		return {
+			string.format("%d deaths now. Are you stupid or just practicing dying?", deaths),
+			string.format("Death #%d—even I'm getting bored watching this.", deaths),
+		}
+	else
+		return {
+			string.format("%d deaths... At this point you're collecting them.", deaths),
+			string.format("Death #%d. Still haven't learned a single thing?", deaths),
+		}
+	end
+end
+
+local function ShuffleTable(t)
+	local copy = table.clone(t)
 	for i = #copy, 2, -1 do
 		local j = math.random(1, i)
 		copy[i], copy[j] = copy[j], copy[i]
 	end
+	return copy
+end
 
-	local count = math.clamp(math.random(minCount, maxCount), 1, #copy)
+local function PickBlendedLines(killerName, deaths, minCount, maxCount)
+	local pool = {}
+
+	-- Trộn câu thoại theo số lần chết
+	for _, line in ipairs(GetDeathCountLines(deaths)) do
+		table.insert(pool, line)
+	end
+
+	-- Trộn câu thoại riêng của thực thể giết (nếu có)
+	if killerName and EntityLines[killerName] then
+		for _, line in ipairs(EntityLines[killerName]) do
+			table.insert(pool, line)
+		end
+	end
+
+	-- Luôn trộn chung thêm kho thoại chung để mỗi lượt luôn biến hóa
+	for _, line in ipairs(GeneralLines) do
+		table.insert(pool, line)
+	end
+
+	local shuffled = ShuffleTable(pool)
+	local count = math.clamp(math.random(minCount, maxCount), 1, #shuffled)
 	local selected = {}
 	for i = 1, count do
-		table.insert(selected, copy[i])
+		table.insert(selected, shuffled[i])
 	end
 	return selected
 end
@@ -301,6 +441,11 @@ local function RunScript(bgType)
 	if not deathActive or not HasDeathBackground(bgType) then
 		return
 	end
+
+	local currentDeaths = IncrementDeathCountOnce()
+	local killerEntity = DetectKillerEntity()
+	-- Reset LastKiller sau khi đã đọc để lần chết sau không bị dính lại nếu không có thực thể mới
+	env.LastKiller = nil
 
 	Camera.FieldOfView = 120
 	local fovConn = Camera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
@@ -504,7 +649,7 @@ local function RunScript(bgType)
 
 	if not WaitWithSkip(2) then return end
 
-	local selectedLines = PickRandomLines(MischievousLines, 3, 5)
+	local selectedLines = PickBlendedLines(killerEntity, currentDeaths, 3, 5)
 	for _, lineText in ipairs(selectedLines) do
 		if not deathActive or not HasDeathBackground(bgType) then return end
 		ShowMisLine(lineText)
