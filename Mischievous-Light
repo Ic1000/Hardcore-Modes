@@ -502,7 +502,7 @@ local function RunScript(bgType)
 
 	StartMisAnimation()
 
-	if not WaitWithSkip(2) then return end
+	if not WaitWithSkip(1) then return end
 
 	local selectedLines = PickRandomLines(MischievousLines, 3, 5)
 	for _, lineText in ipairs(selectedLines) do
