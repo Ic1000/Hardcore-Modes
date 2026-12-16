@@ -44,5 +44,5 @@ ApplyCustomMusic(
 ApplyCustomMusic(
 	"Yellow",
 	"hardcore_music_curious_light.mp3",
-	"https://github.com/Ic1000/Hardcore-Modes/raw/refs/heads/main/Mischievous%20Light%20Sound.mp3"
+	"https://github.com/Ic1000/Hardcore-Modes/raw/refs/heads/main/CuriousLightSound.mp3"
 )
