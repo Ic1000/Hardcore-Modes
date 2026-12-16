@@ -1,0 +1,656 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Remotes = ReplicatedStorage:WaitForChild("RemotesFolder")
+local Camera = Workspace.CurrentCamera
+
+local DeathTypes = {
+	["Yellow"] = { "yellow", "curious" },
+	["Blue"] = { "blue", "guiding" }
+}
+
+local function DeathHint(hints, deathType)
+	if typeof(hints) ~= "table" or #hints == 0 then
+		return
+	end
+
+	local MainUI = PlayerGui:WaitForChild("MainUI")
+	local Death = MainUI:WaitForChild("Death")
+
+	Death:GetPropertyChangedSignal("Visible"):Wait()
+
+	deathType = tostring(deathType or "Guiding"):lower()
+
+	local colour
+	for name, values in next, DeathTypes do
+		if table.find(values, deathType) then
+			colour = name
+			break
+		end
+	end
+
+	if not colour then
+		local MainGame = MainUI:WaitForChild("Initiator"):WaitForChild("Main_Game")
+		local Health = MainGame:WaitForChild("Health")
+		local Music = Health:WaitForChild("Music")
+
+		for _, c in next, Music:GetChildren() do
+			if c.Name:lower() == deathType then
+				colour = c.Name
+				break
+			end
+		end
+	end
+
+	colour = colour or "Blue"
+
+	if firesignal then
+		firesignal(
+			Remotes.DeathHint.OnClientEvent,
+			hints,
+			colour
+		)
+	end
+end
+
+local deathActive = true
+local activeDeathType = nil -- "Blue" hoặc "Yellow"
+local stopDeath = function() end
+
+local function GetDeathBackgroundType(obj)
+	if not obj or not obj:IsA("Model") then
+		return nil
+	end
+	if obj.Name == "DeathBackgroundBlue" then
+		return "Blue"
+	elseif obj.Name == "DeathBackgroundYellow" then
+		return "Yellow"
+	end
+	return nil
+end
+
+local function HasDeathBackground(targetType)
+	for _, desc in ipairs(Camera:GetDescendants()) do
+		local bgType = GetDeathBackgroundType(desc)
+		if bgType then
+			if not targetType or bgType == targetType then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function LockDeath()
+	if not deathActive then
+		return
+	end
+
+	deathActive = false
+	stopDeath()
+end
+
+Camera.ChildRemoved:Connect(function(child)
+	if GetDeathBackgroundType(child) then
+		task.defer(function()
+			if not HasDeathBackground() then
+				LockDeath()
+			end
+		end)
+	end
+end)
+
+local processed = {}
+
+local function Process(model)
+	local bgType = GetDeathBackgroundType(model)
+	if not bgType or processed[model] then
+		return
+	end
+
+	local lights = model:FindFirstChild("Lights")
+	if not lights then return end
+
+	local bigLight = lights:FindFirstChild("BigLight")
+	if not bigLight or not bigLight:IsA("BasePart") then return end
+
+	processed[model] = true
+
+	-- Mặc định / Blue: chỉnh sang biểu tượng & đèn đỏ của Mischievous Light
+	bigLight.CFrame = bigLight.CFrame * CFrame.new(0, -25, 0)
+	bigLight.Size = bigLight.Size * 3
+
+	for _, v in ipairs(bigLight:GetDescendants()) do
+		if v:IsA("BasePart") then
+			v.Size = v.Size * 3
+		elseif v:IsA("ParticleEmitter") then
+			local sizeKeypoints = {}
+			for _, keypoint in ipairs(v.Size.Keypoints) do
+				table.insert(sizeKeypoints, NumberSequenceKeypoint.new(
+					keypoint.Time,
+					keypoint.Value * 3,
+					keypoint.Envelope * 3
+				))
+			end
+			v.Size = NumberSequence.new(sizeKeypoints)
+
+			local colorKeypoints = {}
+			for _, keypoint in ipairs(v.Color.Keypoints) do
+				local _, s, brightness = keypoint.Value:ToHSV()
+				table.insert(colorKeypoints, ColorSequenceKeypoint.new(
+					keypoint.Time,
+					Color3.fromHSV(0, s, brightness)
+				))
+			end
+			v.Color = ColorSequence.new(colorKeypoints)
+
+			if v.Name == "Moon" then
+				v.Texture = "rbxassetid://118944869528793"
+			end
+		elseif v:IsA("PointLight") or v:IsA("SpotLight") or v:IsA("SurfaceLight") then
+			local _, s, brightness = v.Color:ToHSV()
+			v.Color = Color3.fromHSV(0, s, brightness)
+		end
+	end
+
+	local _, s, brightness = bigLight.Color:ToHSV()
+	bigLight.Color = Color3.fromHSV(0, s, brightness)
+
+	local parts = {}
+	for _, v in ipairs(lights:GetChildren()) do
+		if v:IsA("BasePart") and v.Name == "Part" then
+			table.insert(parts, v)
+		end
+	end
+
+	for idx, part in ipairs(parts) do
+		local spot = part:FindFirstChildWhichIsA("SpotLight")
+		if spot then
+			if idx == #parts then
+				local _, spS, spB = spot.Color:ToHSV()
+				spot.Color = Color3.fromHSV(0, spS, spB)
+			else
+				spot.Enabled = false
+			end
+		end
+	end
+
+	local fog = model:FindFirstChild("FogAndSmaller")
+	if fog and fog:IsA("BasePart") then
+		for _, v in ipairs(fog:GetDescendants()) do
+			if v:IsA("BasePart") then
+				local _, fS, fB = v.Color:ToHSV()
+				v.Color = Color3.fromHSV(0, fS, fB)
+			elseif v:IsA("ParticleEmitter") then
+				local sizeKeypoints = {}
+				for _, keypoint in ipairs(v.Size.Keypoints) do
+					table.insert(sizeKeypoints, NumberSequenceKeypoint.new(
+						keypoint.Time,
+						keypoint.Value * 1.7,
+						keypoint.Envelope * 1.7
+					))
+				end
+				v.Size = NumberSequence.new(sizeKeypoints)
+
+				local colorKeypoints = {}
+				for _, keypoint in ipairs(v.Color.Keypoints) do
+					local _, fS, fB = keypoint.Value:ToHSV()
+					table.insert(colorKeypoints, ColorSequenceKeypoint.new(
+						keypoint.Time,
+						Color3.fromHSV(0, fS, fB)
+					))
+				end
+				v.Color = ColorSequence.new(colorKeypoints)
+			elseif v:IsA("PointLight") or v:IsA("SpotLight") or v:IsA("SurfaceLight") then
+				local _, fS, fB = v.Color:ToHSV()
+				v.Color = Color3.fromHSV(0, fS, fB)
+			end
+		end
+	end
+end
+
+Camera.DescendantAdded:Connect(function(instance)
+	if GetDeathBackgroundType(instance) then
+		Process(instance)
+	end
+end)
+
+for _, desc in ipairs(Camera:GetDescendants()) do
+	if GetDeathBackgroundType(desc) then
+		Process(desc)
+	end
+end
+
+-- Tải nhạc chết cho cả Blue (mặc định) và Yellow
+local MainUI = PlayerGui:WaitForChild("MainUI")
+local MainGame = MainUI:WaitForChild("Initiator"):WaitForChild("Main_Game")
+local Health = MainGame:WaitForChild("Health")
+local Music = Health:WaitForChild("Music")
+
+local function GetGitSound(githubUrl, soundName)
+	if not isfile(soundName .. ".mp3") then
+		writefile(soundName .. ".mp3", game:HttpGet(githubUrl))
+	end
+	local sound = Instance.new("Sound")
+	sound.SoundId = (getcustomasset or getsynasset)(soundName .. ".mp3")
+	return sound
+end
+
+local blueSound = Music:FindFirstChild("Blue")
+local yellowSound = Music:FindFirstChild("Yellow")
+local gitSoundTemp = GetGitSound(
+	"https://github.com/Ic1000/Hardcore-Modes/raw/refs/heads/main/Mischievous%20Light%20Sound.mp3",
+	"MischievousSound"
+)
+
+if blueSound then
+	blueSound.SoundId = gitSoundTemp.SoundId
+	blueSound.PlaybackSpeed = 1
+	blueSound.Volume = 2
+end
+if yellowSound then
+	yellowSound.SoundId = gitSoundTemp.SoundId
+	yellowSound.PlaybackSpeed = 1
+	yellowSound.Volume = 2
+end
+gitSoundTemp:Destroy()
+
+local MischievousLines = {
+	"Are you stupid? It literally gave you a whole second to react.",
+	"Oh, look who's on the floor again. Pathetic.",
+	"Did you close your eyes or just forget how to move?",
+	"I almost feel bad for you. Almost.",
+	"You died to THAT? Seriously?",
+	"Keep playing like that and I won't even bother watching.",
+	"Next run. Next run I will be faster.",
+	"I almost had it. For a second, I had it.",
+	"Listen to the sound before you panic. Sound tells you everything.",
+	"Stop moving when it watches, and don't hide where it expects you.",
+	"Watch your timing—rushing into the next room blind gets you killed.",
+	"Pay attention to what's around you instead of standing still.",
+	"Or just run. Running also works.",
+	"...are you hurt?",
+	"I don't understand this one. I don't like NOT understanding.",
+	"You keep coming back expecting a different result with the same mistakes.",
+}
+
+local function PickRandomLines(pool, minCount, maxCount)
+	local copy = table.clone(pool)
+	for i = #copy, 2, -1 do
+		local j = math.random(1, i)
+		copy[i], copy[j] = copy[j], copy[i]
+	end
+
+	local count = math.clamp(math.random(minCount, maxCount), 1, #copy)
+	local selected = {}
+	for i = 1, count do
+		table.insert(selected, copy[i])
+	end
+	return selected
+end
+
+local function RunScript(bgType)
+	bgType = bgType or "Blue"
+	activeDeathType = bgType
+
+	if not deathActive or not HasDeathBackground(bgType) then
+		return
+	end
+
+	Camera.FieldOfView = 120
+	local fovConn = Camera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
+		if deathActive then
+			Camera.FieldOfView = 120
+		end
+	end)
+
+	local Gui = Instance.new("ScreenGui")
+	Gui.Name = "DeathTextGui"
+	Gui.ResetOnSpawn = false
+	Gui.IgnoreGuiInset = true
+	Gui.DisplayOrder = 999999
+	Gui.Parent = PlayerGui
+
+	local SkipButton = Instance.new("TextButton")
+	SkipButton.Name = "SkipButton"
+	SkipButton.Size = UDim2.fromScale(1, 1)
+	SkipButton.Position = UDim2.fromScale(0, 0)
+	SkipButton.BackgroundTransparency = 1
+	SkipButton.Text = ""
+	SkipButton.ZIndex = 1000000
+	SkipButton.Parent = Gui
+
+	local skipRequested = false
+	SkipButton.Activated:Connect(function()
+		skipRequested = true
+	end)
+
+	local function WaitWithSkip(seconds)
+		skipRequested = false
+		local endTime = os.clock() + seconds
+		while os.clock() < endTime do
+			if not deathActive or not HasDeathBackground(bgType) then
+				return false
+			end
+			if skipRequested then
+				skipRequested = false
+				return true
+			end
+			task.wait()
+		end
+		return true
+	end
+
+	local MisText = Instance.new("TextLabel")
+	MisText.Name = "MisText"
+	MisText.AnchorPoint = Vector2.new(0.5, 0.5)
+	MisText.Position = UDim2.new(0.5, 0, 0.42, 0)
+	MisText.Size = UDim2.fromOffset(900, 250)
+	MisText.BackgroundTransparency = 1
+	MisText.BorderSizePixel = 0
+	MisText.Visible = false
+	MisText.ZIndex = 999999
+	MisText.Font = Enum.Font.Oswald
+	MisText.TextColor3 = (bgType == "Yellow") and Color3.fromRGB(255, 235, 130) or Color3.fromRGB(255, 92, 92)
+	MisText.TextSize = 35
+	MisText.TextWrapped = true
+	MisText.TextScaled = false
+	MisText.TextXAlignment = Enum.TextXAlignment.Center
+	MisText.TextYAlignment = Enum.TextYAlignment.Center
+	MisText.TextTransparency = 0
+	MisText.Parent = Gui
+
+	local function StartMisAnimation()
+		task.spawn(function()
+			while MisText and MisText.Parent do
+				local tween1 = TweenService:Create(
+					MisText,
+					TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+					{ Rotation = 2 }
+				)
+				tween1:Play()
+				tween1.Completed:Wait()
+				if not MisText or not MisText.Parent then break end
+
+				local tween2 = TweenService:Create(
+					MisText,
+					TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+					{ Rotation = -2 }
+				)
+				tween2:Play()
+				tween2.Completed:Wait()
+			end
+		end)
+	end
+
+	local misVersion = 0
+	local misTween
+
+	local function ShowMisLine(text)
+		if not deathActive or not HasDeathBackground(bgType) then
+			return
+		end
+
+		misVersion += 1
+		local currentVersion = misVersion
+		skipRequested = false
+
+		if misTween then
+			misTween:Cancel()
+			misTween = nil
+		end
+
+		MisText.Visible = true
+		MisText.TextTransparency = 0
+		MisText.Text = ""
+
+		local words = {}
+		for word in text:gmatch("%S+") do
+			table.insert(words, word)
+		end
+
+		local lines, line = {}, {}
+		for _, word in ipairs(words) do
+			table.insert(line, word)
+			if #line == 6 then
+				table.insert(lines, table.concat(line, " "))
+				line = {}
+			end
+		end
+		if #line > 0 then
+			table.insert(lines, table.concat(line, " "))
+		end
+
+		local formattedText = table.concat(lines, "\n")
+
+		for i = 1, #formattedText do
+			if not deathActive or not HasDeathBackground(bgType) or currentVersion ~= misVersion then
+				return
+			end
+			if skipRequested then
+				skipRequested = false
+				MisText.Text = formattedText
+				break
+			end
+			MisText.Text = formattedText:sub(1, i)
+			task.wait(0.02)
+		end
+
+		local cooldownEnd = os.clock() + 4
+		while os.clock() < cooldownEnd do
+			if not deathActive or not HasDeathBackground(bgType) or currentVersion ~= misVersion then
+				return
+			end
+			if skipRequested then
+				skipRequested = false
+				MisText.Text = ""
+				MisText.Visible = false
+				return
+			end
+			task.wait()
+		end
+
+		misTween = TweenService:Create(MisText, TweenInfo.new(0.8, Enum.EasingStyle.Linear), { TextTransparency = 1 })
+		misTween:Play()
+
+		while misTween.PlaybackState == Enum.PlaybackState.Playing do
+			if currentVersion ~= misVersion or skipRequested then
+				skipRequested = false
+				misTween:Cancel()
+				misTween = nil
+				MisText.TextTransparency = 0
+				MisText.Text = ""
+				MisText.Visible = false
+				return
+			end
+			task.wait()
+		end
+
+		if currentVersion == misVersion then
+			misTween = nil
+			MisText.Text = ""
+			MisText.Visible = false
+		end
+	end
+
+	stopDeath = function()
+		misVersion += 1
+
+		if fovConn then
+			fovConn:Disconnect()
+			fovConn = nil
+		end
+
+		if misTween then
+			misTween:Cancel()
+			misTween = nil
+		end
+
+		if MisText then
+			MisText:Destroy()
+		end
+
+		if Gui then
+			Gui:Destroy()
+		end
+	end
+
+	StartMisAnimation()
+
+	if not WaitWithSkip(2) then return end
+
+	local selectedLines = PickRandomLines(MischievousLines, 3, 5)
+	for _, lineText in ipairs(selectedLines) do
+		if not deathActive or not HasDeathBackground(bgType) then return end
+		ShowMisLine(lineText)
+	end
+
+	if not deathActive or not HasDeathBackground(bgType) then return end
+
+	local gui2 = Instance.new("ScreenGui")
+	gui2.Name = "ImageGui"
+	gui2.IgnoreGuiInset = true
+	gui2.ResetOnSpawn = false
+	gui2.Parent = PlayerGui
+
+	local image2 = Instance.new("ImageLabel")
+	image2.Size = UDim2.fromScale(1, 1)
+	image2.Position = UDim2.fromScale(0, 0)
+	image2.BackgroundTransparency = 1
+	image2.Image = "rbxassetid://72568867702176"
+	image2.ScaleType = Enum.ScaleType.Stretch
+	image2.ZIndex = 999999
+	image2.Visible = false
+	image2.Parent = gui2
+
+	local fadeGui = Instance.new("ScreenGui")
+	fadeGui.Name = "ImageFade"
+	fadeGui.IgnoreGuiInset = true
+	fadeGui.ResetOnSpawn = false
+	fadeGui.Parent = PlayerGui
+
+	local image = Instance.new("ImageLabel")
+	image.Size = UDim2.fromScale(1, 1)
+	image.Position = UDim2.fromScale(0, 0)
+	image.BackgroundTransparency = 1
+	image.Image = "rbxassetid://116600254264450"
+	image.ImageTransparency = 1
+	image.ZIndex = 999998
+	image.ScaleType = Enum.ScaleType.Stretch
+	image.Parent = fadeGui
+
+	local running = true
+
+	task.spawn(function()
+		while running do
+			task.wait(0.3)
+			if not running then break end
+			image.Image = "rbxassetid://125298203990706"
+
+			task.wait(0.3)
+			if not running then break end
+			image.Image = "rbxassetid://116600254264450"
+		end
+	end)
+
+	local tween = TweenService:Create(
+		image,
+		TweenInfo.new(4, Enum.EasingStyle.Linear),
+		{ ImageTransparency = 0 }
+	)
+
+	task.delay(3.3, function()
+		local ended = Instance.new("Sound")
+		ended.Parent = Workspace
+		ended.TimePosition = 0.2
+		ended.SoundId = "rbxassetid://96377507894391"
+		ended.Volume = 3
+		ended:Play()
+
+		local connection
+		connection = RunService.Heartbeat:Connect(function()
+			if ended.TimeLength > 0 and ended.TimeLength - ended.TimePosition <= 1 then
+				image2.Visible = true
+				connection:Disconnect()
+				task.wait(1)
+				fadeGui:Destroy()
+				gui2:Destroy()
+
+				task.spawn(function()
+					local blackGui = Instance.new("ScreenGui")
+					blackGui.Name = "BlackFade"
+					blackGui.IgnoreGuiInset = true
+					blackGui.ResetOnSpawn = false
+					blackGui.Parent = PlayerGui
+
+					local frame = Instance.new("Frame")
+					frame.Size = UDim2.fromScale(1, 1)
+					frame.Position = UDim2.fromScale(0, 0)
+					frame.BackgroundColor3 = Color3.new(0, 0, 0)
+					frame.BorderSizePixel = 0
+					frame.Parent = blackGui
+
+					task.wait(2)
+
+					local fadeOut = TweenService:Create(
+						frame,
+						TweenInfo.new(3, Enum.EasingStyle.Linear),
+						{ BackgroundTransparency = 1 }
+					)
+					fadeOut:Play()
+					fadeOut.Completed:Wait()
+					blackGui:Destroy()
+				end)
+			end
+		end)
+	end)
+
+	tween:Play()
+	tween.Completed:Wait()
+	running = false
+end
+
+local triggered = false
+local connection
+
+local function Trigger(bgType)
+	bgType = bgType or "Blue"
+	if triggered or not deathActive or not HasDeathBackground(bgType) then
+		return
+	end
+
+	triggered = true
+
+	if connection then
+		connection:Disconnect()
+		connection = nil
+	end
+
+	RunScript(bgType)
+end
+
+for _, desc in ipairs(Camera:GetDescendants()) do
+	local bgType = GetDeathBackgroundType(desc)
+	if bgType then
+		Trigger(bgType)
+		break
+	end
+end
+
+if not triggered then
+	connection = Camera.DescendantAdded:Connect(function(obj)
+		local bgType = GetDeathBackgroundType(obj)
+		if bgType then
+			Trigger(bgType)
+		end
+	end)
+end
+
+DeathHint({
+	"", "", "", "", "", "", "", ""
+}, "Guiding")
