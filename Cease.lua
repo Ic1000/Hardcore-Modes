@@ -710,16 +710,10 @@ local function spawnCease()
 	-- Ngay sau changeLightColors() lúc mới spawn:
 applyCeaseFreeze(startRoom)
 
-	local camShake
-	if camShakerModule then
-		camShake = camShakerModule.new(Enum.RenderPriority.Camera.Value, function(shakeCf)
-			local curCam = Workspace.CurrentCamera
-			if curCam then
-				curCam.CFrame = curCam.CFrame * shakeCf
-			end
-		end)
-		camShake:Start()
-		camShake:Shake(camShakerModule.Presets.Earthquake)
+		local activeMainGame = getMainGame()
+	local camShake = (activeMainGame and activeMainGame.camShaker) or (mainGame and mainGame.camShaker)
+	if camShake and camShake.ShakeOnce then
+		camShake:ShakeOnce(6, 20, 0.2, 2)
 	end
 
 	if anchorPart:FindFirstChild("Silence") and anchorPart.Silence:IsA("Sound") then
@@ -796,17 +790,17 @@ applyCeaseFreeze(startRoom)
 				local isMoving = humanoid.MoveDirection.Magnitude > 0.05
 				if isMoving and distToPlayer <= ceaseConfig.DamageRange then
 					if character:GetAttribute("Hiding") == true or canSeeCharacter(character, ceaseConfig.DamageRange) then
-						state.Killed = true
+												state.Killed = true
 
 						if anchorPart:FindFirstChild("Rush") and anchorPart.Rush:IsA("Sound") then
 							anchorPart.Rush:Stop()
 						end
 
-						if replicatesignal and localPlayer.Kill then
+						if replicatesignal and typeof(localPlayer.Kill) == "Instance" then
 							pcall(function()
 								replicatesignal(localPlayer.Kill)
 							end)
-						else
+						elseif humanoid then
 							humanoid.Health = 0
 						end
 
@@ -894,12 +888,6 @@ if room then
 		anchorPart.CanCollide = false
 		task.wait(2)
 		Debris:AddItem(ceaseModel, 1)
-	end
-
-	if camShake then
-		pcall(function()
-			camShake:Stop()
-		end)
 	end
 end
 
