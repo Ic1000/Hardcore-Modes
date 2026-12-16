@@ -699,6 +699,15 @@ local function MoveRebound(isFinalRebound)
 			activeTween = nil
 		end
 	end
+	
+	local function IsPlayerAlive(char: Model?): boolean
+	if not char or not char.Parent then return false end
+	local hum = char:FindFirstChildWhichIsA("Humanoid")
+	if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then
+		return false
+	end
+	return true
+end
 
 	local killCheckConnection
 	local function CleanupCurrentEntity()
@@ -737,9 +746,9 @@ local function MoveRebound(isFinalRebound)
 			return
 		end
 
-		local char = LocalPlayer.Character
+				local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		if not char or not hrp then return end
+		if not char or not hrp or not IsPlayerAlive(char) then return end
 
 		if IsCharacterHidden(char, hrp) then return end
 
@@ -828,12 +837,13 @@ local function MoveRebound(isFinalRebound)
 				TweenService:Create(Static, TweenInfo.new(0.5), { ImageTransparency = 0.8 }):Play()
 				TweenService:Create(ReboundImg, TweenInfo.new(0.5), { Size = JSSIZE.Size, Position = JSSIZE.Position }):Play()
 
-				task.wait(0.3)
-				if not isBanished and not isAbortedByEvent and not IsCharacterHidden(char, hrp) then
+								task.wait(0.3)
+				if not isBanished and not isAbortedByEvent and IsPlayerAlive(char) and not IsCharacterHidden(char, hrp) then
 					local hum = char:FindFirstChildWhichIsA("Humanoid")
 					if hum then
 						hum.Health = 0
 					end
+				end
 
 					pcall(function()
 						local gameStats = ReplicatedStorage:FindFirstChild("GameStats")
