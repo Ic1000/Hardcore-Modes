@@ -38,22 +38,23 @@ else
 	speed = math.random(267, 350)
 end
 
--- Khai báo biến âm thanh cửa an toàn
-local doorSound1 = Instance.new("Sound")
-doorSound1.SoundId = "rbxassetid://9126281820"
-doorSound1.Volume = 3
-doorSound1.Parent = SoundService
+-- Chỉ tạo & phát doorSound1/doorSound2 khi KHÔNG phải Remake
+local doorSound1, doorSound2
+if not isRemake then
+	doorSound1 = Instance.new("Sound")
+	doorSound1.SoundId = "rbxassetid://9126281820"
+	doorSound1.Volume = 3
+	doorSound1.Parent = SoundService
 
-local doorSound2 = Instance.new("Sound")
-doorSound2.SoundId = "rbxassetid://9126281769"
-doorSound2.Volume = 3
-doorSound2.Parent = SoundService
+	doorSound2 = Instance.new("Sound")
+	doorSound2.SoundId = "rbxassetid://9126281769"
+	doorSound2.Volume = 3
+	doorSound2.Parent = SoundService
+end
 
--- Biến lưu trữ hướng di chuyển của thực thể (tính theo frame)
 local entityLastPosition = nil
 local entityMoveDirection = Vector3.new(0, 0, -1)
 
--- DANH SÁCH ẢNH JUMPSCARE 2D
 local ALL_JUMPSCARE_IMAGES = {
 	"rbxassetid://114943702871183",
 	"rbxassetid://77042919484581",
@@ -63,9 +64,27 @@ local ALL_JUMPSCARE_IMAGES = {
 	"rbxassetid://72735059720396",
 }
 
--- ========================================================
---                  HELPER FUNCTIONS                      --
--- ========================================================
+-- Theo dõi riêng các Sound do script Multimonster tạo để dọn sạch khi despawn mà không làm mute game
+local scriptSounds = setmetatable({}, { __mode = "k" })
+local activeBreakSounds = {}
+
+local function RegisterScriptSound(snd: Sound?)
+	if snd and typeof(snd) == "Instance" and snd:IsA("Sound") then
+		scriptSounds[snd] = true
+	end
+	return snd
+end
+
+local function CleanupSingleSound(snd: Sound?)
+	if not snd or typeof(snd) ~= "Instance" then return end
+	scriptSounds[snd] = nil
+	pcall(function()
+		snd.Looped = false
+		snd:Stop()
+		snd:Destroy()
+	end)
+end
+
 local function GetGitSound(GithubSnd, SoundName)
 	local sound = Instance.new("Sound")
 
@@ -82,40 +101,17 @@ local function GetGitSound(GithubSnd, SoundName)
 		end)
 		if assetSuccess and assetResult then
 			sound.SoundId = assetResult
-			return sound
+			return RegisterScriptSound(sound)
 		end
 	end
 
 	sound.SoundId = GithubSnd
-	return sound
+	return RegisterScriptSound(sound)
 end
-
-local function AttachFinishCleanup(soundObj: Sound)
-	if not soundObj then return end
-	if soundObj.IsPlaying then
-		soundObj.Ended:Once(function()
-			if soundObj and soundObj.Parent then
-				pcall(function()
-					soundObj:Destroy()
-				end)
-			end
-		end)
-	else
-		pcall(function()
-			soundObj:Destroy()
-		end)
-	end
-end
-
-local activeBreakSounds = {}
 
 local function StopAllBreakingSounds()
-	if activeBreakingSound and not isRemake then
-		pcall(function()
-			activeBreakingSound.Looped = false
-			activeBreakingSound:Stop()
-			activeBreakingSound:Destroy()
-		end)
+	if activeBreakingSound then
+		CleanupSingleSound(activeBreakingSound)
 		activeBreakingSound = nil
 	end
 
@@ -130,20 +126,13 @@ local function StopAllBreakingSounds()
 	end
 
 	for i = #activeBreakSounds, 1, -1 do
-		local snd = activeBreakSounds[i]
-		pcall(function()
-			if snd then
-				snd.Looped = false
-				snd:Stop()
-				snd:Destroy()
-			end
-		end)
+		CleanupSingleSound(activeBreakSounds[i])
 		table.remove(activeBreakSounds, i)
 	end
 end
 
 local function HookDeathSoundStop(char)
-	if not char or isRemake then return end
+	if not char then return end
 	local charHum = char:WaitForChild("Humanoid", 5)
 	if charHum then
 		charHum.Died:Connect(function()
@@ -157,69 +146,57 @@ if LocalPlayer.Character then
 end
 LocalPlayer.CharacterAdded:Connect(HookDeathSoundStop)
 
-local function LetPlayingSoundsFinish(targetModel)
-	if activeBreakingSound and activeBreakingSound.Parent and not isRemake then
-		pcall(function()
-			activeBreakingSound.Looped = false
-		end)
-		AttachFinishCleanup(activeBreakingSound)
-		activeBreakingSound = nil
-	end
-
-	for _, s in ipairs({ doorSound1, doorSound2 }) do
-		if s and s.Parent then
-			pcall(function()
-				s.Looped = false
-			end)
-			if not s.IsPlaying then
-				pcall(function()
-					s.TimePosition = 0
-				end)
-			end
-		end
-	end
+-- Chỉ dọn các Sound thuộc về Multimonster, KHÔNG đụng đến Sound của phòng/game
+local function CleanupMultimonsterSounds(targetModel)
+	StopAllBreakingSounds()
 
 	if targetModel then
 		for _, desc in ipairs(targetModel:GetDescendants()) do
 			if desc:IsA("Sound") and not desc:GetAttribute("VolumeIgnore") then
-				pcall(function()
-					desc.Looped = false
-					if desc.IsPlaying then
-						desc.Ended:Once(function()
-							if desc and desc.Parent then
-								desc:Destroy()
-							end
-						end)
-					else
-						desc:Destroy()
-					end
-				end)
+				CleanupSingleSound(desc)
 			end
 		end
 	end
 
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if obj:IsA("Sound") and obj.Parent and obj.Parent:IsDescendantOf(CurrentRooms) then
-			pcall(function()
-				obj.Looped = false
-				if obj.IsPlaying then
-					obj.Ended:Once(function()
-						if obj and obj.Parent then
-							obj:Destroy()
-						end
-					end)
-				else
-					obj:Destroy()
-				end
-			end)
-		end
+	for snd in pairs(scriptSounds) do
+		CleanupSingleSound(snd)
 	end
 end
 
 -- ========================================================
--- ADVANCED DIRECTIONAL PUSHABLE ROOM BREAK               --
+-- FLING OBJECT HITBOX + ÂM THANH DÙNG CHUNG (RBX + GITHUB)
 -- ========================================================
 local TARGET_MASS = 0
+local HITBOX_SIZE = Vector3.new(60, 60, 60)
+
+local FLING_SOUNDS = {
+	{ id = 4004052860, pitch = 0.5, speed = 0.5 },
+	{ id = 7142857558, pitch = 0.5, speed = 0.5 },
+	{ id = 2174790942, pitch = 0.4, speed = 0.4 },
+	{ id = 7142843615, pitch = 0.4, speed = 0.4 },
+	{ id = 9125992545, pitch = 0.5, speed = 0.5 },
+}
+
+local GIT_BREAK_SOUNDS = {
+	{ "https://github.com/Ic1000/Misc/raw/refs/heads/main/ripbreak2.mp3", "ripbreak2" },
+	{ "https://github.com/Ic1000/Misc/raw/refs/heads/main/ripperbreak3.mp3", "ripbreak3" },
+	{ "https://github.com/Ic1000/Misc/raw/refs/heads/main/ripbreak1.mp3", "ripbreak1" },
+}
+
+local cachedGitBreakIds = {}
+if not isRemake then
+	task.spawn(function()
+		for i, entry in ipairs(GIT_BREAK_SOUNDS) do
+			local ok, snd = pcall(function()
+				return GetGitSound(entry[1], entry[2])
+			end)
+			if ok and snd and snd.SoundId ~= "" then
+				cachedGitBreakIds[i] = snd.SoundId
+				snd:Destroy()
+			end
+		end
+	end)
+end
 
 local blacklist = {
 	"wardrobe", "rafter", "bed", "rug", "carpet", "sideroom", "key",
@@ -230,6 +207,8 @@ local blacklist = {
 	"boards", "crucifix", "flashlight", "moonfloat", "lockpick",
 	"candle", "skeleton key", "fireplace",
 }
+
+local flungModels = setmetatable({}, { __mode = "k" })
 
 local function hasAncestorContaining(object, text)
 	local parent = object.Parent
@@ -295,8 +274,8 @@ local function shakeCollision(collision)
 	end
 end
 
-local function setupModel(model, room, targets)
-	if isRemake or isCrucifixed or not model:IsA("Model") or isBlacklisted(model) or hasTargetParent(model, room) then return end
+local function buildCollision(model)
+	if isRemake or isCrucifixed then return nil end
 
 	local existingCollision
 	local hasScriptCollision = false
@@ -310,11 +289,8 @@ local function setupModel(model, room, targets)
 		end
 	end
 
-	if existingCollision then
-		table.insert(targets, existingCollision)
-		return
-	end
-	if hasScriptCollision then return end
+	if existingCollision then return existingCollision end
+	if hasScriptCollision then return nil end
 
 	local parts = {}
 	for _, v in ipairs(model:GetDescendants()) do
@@ -322,12 +298,11 @@ local function setupModel(model, room, targets)
 			table.insert(parts, v)
 		end
 	end
-
-	if #parts == 0 then return end
+	if #parts == 0 then return nil end
 
 	local cf, size = model:GetBoundingBox()
 	local volume = size.X * size.Y * size.Z
-	if volume <= 0 then return end
+	if volume <= 0 then return nil end
 
 	local density = math.clamp(TARGET_MASS / volume, 0.0001, 100)
 
@@ -342,13 +317,10 @@ local function setupModel(model, room, targets)
 	collision.CastShadow = false
 	collision.Anchored = true
 	collision.Massless = false
-
 	collision.CustomPhysicalProperties = PhysicalProperties.new(density, 0.3, 0.5, 1, 1)
 	collision:SetAttribute("WindCollision", true)
 	collision:SetAttribute("Picked", false)
 	collision.Parent = model
-
-	table.insert(targets, collision)
 
 	collision:GetPropertyChangedSignal("Anchored"):Connect(function()
 		if not isRemake and not isCrucifixed and not collision.Anchored then
@@ -357,12 +329,11 @@ local function setupModel(model, room, targets)
 	end)
 
 	for _, v in ipairs(model:GetDescendants()) do
-		if v:IsA("WeldConstraint") or v:IsA("Weld") or v:IsA("ManualWeld") or v:IsA("Motor6D") or v:IsA("Snap") or v:IsA("Glue") or v:IsA("RigidConstraint") then
+		if v:IsA("WeldConstraint") or v:IsA("Weld") or v:IsA("ManualWeld")
+			or v:IsA("Motor6D") or v:IsA("Snap") or v:IsA("Glue") or v:IsA("RigidConstraint") then
 			local p0, p1 = v.Part0, v.Part1
-			if p0 and p1 then
-				if isInside(p0, model) ~= isInside(p1, model) then
-					v:Destroy()
-				end
+			if p0 and p1 and isInside(p0, model) ~= isInside(p1, model) then
+				v:Destroy()
 			end
 		end
 	end
@@ -379,71 +350,217 @@ local function setupModel(model, room, targets)
 		weld.Part1 = part
 		weld.Parent = collision
 	end
+
+	return collision
 end
 
-local function BreakRoom(room)
-	if isRemake or isCrucifixed or not room then return end
+local function playSharedBreakSound(position)
+	if isRemake or isCrucifixed then return end
+	local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if curHum and curHum.Health <= 0 then return end
 
-	task.spawn(function()
-		task.wait(0.02)
-		local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if isRemake or isCrucifixed or (curHum and curHum.Health <= 0) then return end
+	local holder = Instance.new("Part")
+	holder.Name = "FlingSoundPart"
+	holder.Size = Vector3.new(0.2, 0.2, 0.2)
+	holder.Transparency = 1
+	holder.Anchored = true
+	holder.CanCollide = false
+	holder.CanTouch = false
+	holder.CanQuery = false
+	holder.CastShadow = false
+	holder.Position = position
+	holder.Parent = Workspace
 
-		local assetContainer = room:FindFirstChild("Assets") or room
+	-- 1. Âm thanh Roblox
+	local data = FLING_SOUNDS[math.random(1, #FLING_SOUNDS)]
+	local rbxSound = Instance.new("Sound")
+	rbxSound.Name = "RbxFlingSound"
+	rbxSound.SoundId = "rbxassetid://" .. data.id
+	rbxSound.PlaybackSpeed = data.speed
+	pcall(function() rbxSound.Pitch = data.pitch end)
+	rbxSound.TimePosition = 0.017
+	rbxSound.Volume = not destroyedsounds and (math.random(28, 38) / 10) or 1.5
+	rbxSound.RollOffMaxDistance = 130
+	rbxSound.Parent = holder
+	RegisterScriptSound(rbxSound)
+	table.insert(activeBreakSounds, rbxSound)
+	rbxSound:Play()
 
-		local breakSound = Instance.new("Sound")
-		local breakSoundsList = {
-			"rbxassetid://9125992545",
-			"rbxassetid://4004052860",
-			"rbxassetid://7142857558",
-			"rbxassetid://7142843615",
-			"rbxassetid://2612674531",
-			"rbxassetid://2174790942",
-		}
+	-- 2. Âm thanh GitHub phát chung cùng lúc
+	if #cachedGitBreakIds > 0 then
+		local gitSound = Instance.new("Sound")
+		gitSound.Name = "GitBreakingSound"
+		gitSound.SoundId = cachedGitBreakIds[math.random(1, #cachedGitBreakIds)]
+		gitSound.PlaybackSpeed = 1
+		gitSound.Volume = not destroyedsounds and 4 or 2
+		gitSound.RollOffMaxDistance = 130
+		gitSound.Parent = holder
+		RegisterScriptSound(gitSound)
+		table.insert(activeBreakSounds, gitSound)
+		gitSound:Play()
+	end
 
-		breakSound.SoundId = breakSoundsList[math.random(1, #breakSoundsList)]
+	destroyedsounds = true
 
-		if not destroyedsounds then
-			destroyedsounds = true
-			breakSound.Volume = math.random(28, 38) / 10
+	task.delay(8, function()
+		CleanupSingleSound(rbxSound)
+		if holder and holder.Parent then
+			holder:Destroy()
+		end
+	end)
+end
+
+local function isFlung(model)
+	if flungModels[model] then return true end
+	local p = model
+	while p and p ~= CurrentRooms do
+		if p:GetAttribute("EntityFlung") then return true end
+		p = p.Parent
+	end
+	return false
+end
+
+local function flingModel(model)
+	if isRemake or isCrucifixed or isFlung(model) then return end
+	flungModels[model] = true
+	model:SetAttribute("EntityFlung", true)
+
+	local ok, cf = pcall(function()
+		return (model:GetBoundingBox())
+	end)
+	local center = ok and cf.Position or model:GetPivot().Position
+
+	local collision = buildCollision(model)
+	if not collision then return end
+
+	collision:SetAttribute("Picked", true)
+	playSharedBreakSound(center)
+
+	if collision.Anchored then
+		collision.Anchored = false
+	else
+		task.spawn(shakeCollision, collision)
+	end
+end
+
+local function resolveTarget(part)
+	local room = part
+	while room and room.Parent ~= CurrentRooms do
+		room = room.Parent
+	end
+	if not room or not room:IsA("Model") then return nil end
+
+	local current = part.Parent
+	while current and current ~= room do
+		if current:IsA("Model")
+			and not isBlacklisted(current)
+			and not hasTargetParent(current, room) then
+			return current
+		end
+		current = current.Parent
+	end
+	return nil
+end
+
+local function hasLineOfSight(origin, targetPart, target, model, hitbox)
+	local char = LocalPlayer.Character
+	local ignore = { model, hitbox }
+	if char then table.insert(ignore, char) end
+
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	rp.RespectCanCollide = true
+
+	local dir = targetPart.Position - origin
+
+	for _ = 1, 15 do
+		rp.FilterDescendantsInstances = ignore
+		local r = Workspace:Raycast(origin, dir, rp)
+		if not r then return true end
+
+		local inst = r.Instance
+		if inst == targetPart or inst:IsDescendantOf(target) then
+			return true
+		end
+
+		if not inst:IsDescendantOf(CurrentRooms) then
+			table.insert(ignore, inst)
+		elseif resolveTarget(inst) then
+			table.insert(ignore, inst)
 		else
-			breakSound.Volume = 1
+			return false
+		end
+	end
+	return true
+end
+
+local function attachFlingHitbox(entityModel)
+	if isRemake then return function() end end
+
+	local rootPart = entityModel.PrimaryPart or entityModel:FindFirstChildWhichIsA("BasePart", true)
+	if not rootPart then return function() end end
+
+	local cf = entityModel:GetBoundingBox()
+
+	local hitbox = Instance.new("Part")
+	hitbox.Name = "FlingHitbox"
+	hitbox.Size = HITBOX_SIZE
+	hitbox.CFrame = cf
+	hitbox.Transparency = 1
+	hitbox.CanCollide = false
+	hitbox.CanTouch = false
+	hitbox.CanQuery = false
+	hitbox.CastShadow = false
+	hitbox.Massless = true
+	hitbox.Anchored = false
+	hitbox.Parent = Workspace
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = rootPart
+	weld.Part1 = hitbox
+	weld.Parent = hitbox
+
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { CurrentRooms }
+
+	local conn
+	local acc = 0
+
+	local function cleanup()
+		if conn then conn:Disconnect() conn = nil end
+		if hitbox then hitbox:Destroy() hitbox = nil end
+	end
+
+	conn = RunService.Heartbeat:Connect(function(dt)
+		if isRemake or isCrucifixed or not hitbox or not entityModel.Parent then
+			cleanup()
+			return
 		end
 
-		breakSound.Parent = assetContainer
-		breakSound:Play()
-		breakSound.Ended:Connect(function()
-			if breakSound and breakSound.Parent then
-				breakSound:Destroy()
-			end
-		end)
+		acc += dt
+		if acc < 0.05 then return end
+		acc = 0
 
-		table.insert(activeBreakSounds, breakSound)
+		local origin = hitbox.Position
+		local failed = {}
 
-		local targets = {}
-		for _, v in ipairs(room:GetDescendants()) do
-			if isCrucifixed then return end
-			if v:IsA("Model") then
-				setupModel(v, room, targets)
-			end
-		end
-
-		if isCrucifixed then return end
-
-		local currentDir = entityMoveDirection
-		for _, collision in ipairs(targets) do
-			if isCrucifixed then break end
-			if collision and collision.Parent and collision:GetAttribute("WindCollision") == true then
-				collision.Anchored = false
-				collision.AssemblyLinearVelocity = (currentDir * math.random(50, 90)) + Vector3.new(0, math.random(15, 35), 0)
-				collision.AssemblyAngularVelocity = Vector3.new(
-					math.random(-25, 25),
-					math.random(-25, 25),
-					math.random(-25, 25)
-				)
+		for _, part in ipairs(Workspace:GetPartBoundsInBox(hitbox.CFrame, hitbox.Size, params)) do
+			if not part:IsDescendantOf(entityModel) then
+				local target = resolveTarget(part)
+				if target and not isFlung(target) and (failed[target] or 0) < 3 then
+					if hasLineOfSight(origin, part, target, entityModel, hitbox) then
+						flingModel(target)
+					else
+						failed[target] = (failed[target] or 0) + 1
+					end
+				end
 			end
 		end
 	end)
+
+	entityModel.Destroying:Once(cleanup)
+	return cleanup
 end
 
 local function TriggerExtremeShake()
@@ -693,7 +810,7 @@ if not entity then return end
 -- ========================================================
 entity:SetCallback("OnCrucified", function()
 	isCrucifixed = true
-	LetPlayingSoundsFinish(activeSpawnedModel)
+	CleanupMultimonsterSounds(activeSpawnedModel)
 	local womp = entity.Model or Workspace:FindFirstChild("multimonster")
 
 	if womp then
@@ -728,6 +845,10 @@ entity:SetCallback("OnSpawned", function()
 
 	local object = part:WaitForChild("RushNew", 5)
 	if not object then return end
+	
+	if not isRemake then
+    attachFlingHitbox(part)
+end
 
 	local dirConn
 	dirConn = RunService.RenderStepped:Connect(function()
@@ -772,99 +893,6 @@ entity:SetCallback("OnSpawned", function()
 		if e and e.Parent then
 			e.Texture = originalTexture
 		end
-	end)
-end)
-
-entity:SetCallback("OnStartMoving", function()
-	if isRemake or isCrucifixed then return end
-	print("multimonster has started moving")
-
-	task.spawn(function()
-		local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if isRemake or isCrucifixed or (curHum and curHum.Health <= 0) then return end
-
-		local urls = {
-			{ "https://github.com/Ic1000/Misc/raw/refs/heads/main/ripbreak2.mp3", "ripbreak2" },
-			{ "https://github.com/Ic1000/Misc/raw/refs/heads/main/ripperbreak3.mp3", "ripbreak3" },
-			{ "https://github.com/Ic1000/Misc/raw/refs/heads/main/ripbreak1.mp3", "ripbreak1" },
-		}
-		local pick = urls[math.random(1, #urls)]
-		local Github = GetGitSound(pick[1], pick[2])
-
-		local breaking = Instance.new("Sound")
-		breaking.SoundId = Github.SoundId
-		breaking.PlaybackSpeed = 1
-		breaking.Parent = Workspace
-		breaking.Looped = true
-		breaking.RollOffMaxDistance = 1000000000
-		breaking.Volume = 0
-		activeBreakingSound = breaking
-		pcall(function() Github:Destroy() end)
-
-		pcall(function()
-			local checkHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-			if not isRemake and not isCrucifixed and not (checkHum and checkHum.Health <= 0) then
-				breaking:Play()
-			end
-		end)
-
-		local conn
-		conn = RunService.Heartbeat:Connect(function()
-			local character = LocalPlayer.Character
-			local hrp = character and character:FindFirstChild("HumanoidRootPart")
-			local targetHum = hrp and hrp.Parent and hrp.Parent:FindFirstChildOfClass("Humanoid")
-
-			local womp = entity.Model or Workspace:FindFirstChild("multimonster")
-			local ripe = womp and (womp:FindFirstChild("RushNew") or womp.PrimaryPart)
-
-			if isRemake or not hrp or not womp or not ripe or not breaking.Parent then
-				if breaking and breaking.Parent then
-					breaking:Stop()
-					breaking:Destroy()
-				end
-				if activeBreakingSound == breaking then
-					activeBreakingSound = nil
-				end
-				if conn then
-					conn:Disconnect()
-				end
-				return
-			end
-
-			if isCrucifixed or (targetHum and targetHum.Health <= 0) then
-				breaking.Looped = false
-				if conn then
-					conn:Disconnect()
-				end
-				AttachFinishCleanup(breaking)
-				if activeBreakingSound == breaking then
-					activeBreakingSound = nil
-				end
-				return
-			end
-
-			local distance = (ripe.Position - hrp.Position).Magnitude
-			if distance <= 100 then
-				breaking.Volume = 6
-				if not breaking.IsPlaying then
-					breaking:Play()
-				end
-			else
-				breaking.Volume = 0
-			end
-		end)
-
-		breaking.Ended:Connect(function()
-			if conn then
-				conn:Disconnect()
-			end
-			if activeBreakingSound == breaking then
-				activeBreakingSound = nil
-			end
-			if breaking and breaking.Parent then
-				breaking:Destroy()
-			end
-		end)
 	end)
 end)
 
@@ -938,9 +966,11 @@ entity:SetCallback("OnKillPlayer", function()
 			end)
 
 			local scareSound = GetGitSound("https://github.com/thefigureblack/audios/blob/main/asixtyScareOmg.mp3?raw=true", "asixtyScareOmg")
-			scareSound.Parent = Workspace
-			scareSound.Volume = 7.5
-			scareSound:Play()
+if scareSound then
+	scareSound.Parent = Workspace
+	scareSound.Volume = 7.5
+	scareSound:Play()
+end
 
 			task.wait(0.5)
 
@@ -992,12 +1022,15 @@ entity:SetCallback("OnKillPlayer", function()
 			local fadeTween = TweenService:Create(jumpscareImg, TweenInfo.new(3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { ImageTransparency = 1 })
 
 			local function SafeCleanup()
-				pcall(function()
-					if screenGui then screenGui:Destroy() end
-					if colorCorrection then colorCorrection:Destroy() end
-					if scareSound then scareSound:Destroy() end
-				end)
-			end
+	pcall(function()
+		if screenGui then screenGui:Destroy() end
+		if colorCorrection then colorCorrection:Destroy() end
+		if scareSound then
+			scareSound:Stop()
+			scareSound:Destroy()
+		end
+	end)
+end
 
 			fadeTween:Play()
 			fadeTween.Completed:Connect(SafeCleanup)
@@ -1014,18 +1047,15 @@ entity:SetCallback("OnKillPlayer", function()
 end)
 
 entity:SetCallback("OnEnterRoom", function(room, firstTime)
-	if isCrucifixed or not room then return end
-	BreakRoom(room)
-
 	local curHum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 	if isCrucifixed or isRemake or (curHum and curHum.Health <= 0) then return end
-	doorSound1:Play()
-	doorSound2:Play()
+	if doorSound1 then doorSound1:Play() end
+    if doorSound2 then doorSound2:Play() end
 end)
 
 entity:SetCallback("OnDespawned", function()
 	print("multimonster has despawned")
-	LetPlayingSoundsFinish(activeSpawnedModel)
+	CleanupMultimonsterSounds(activeSpawnedModel)
 
 	if isCrucifixed then
 		return
