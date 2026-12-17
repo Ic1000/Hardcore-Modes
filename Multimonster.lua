@@ -9,7 +9,6 @@ local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local SoundService = game:GetService("SoundService")
-local ContentProvider = game:GetService("ContentProvider")
 
 local LocalPlayer = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -253,25 +252,54 @@ end
 
 local function shakeCollision(collision)
 	if isRemake or isCrucifixed or not collision or collision.Anchored then return end
-	local mass = collision.AssemblyMass
-	local force = mass * 5
-	for _ = 1, 8 do
-		if isRemake or isCrucifixed or not collision.Parent or collision.Anchored then break end
-		local look = Vector3.new(entityMoveDirection.X, 0, entityMoveDirection.Z)
-		if look.Magnitude > 0 then
-			look = look.Unit
-			local angle = math.rad(math.random(-60, 60))
-			local direction = CFrame.fromAxisAngle(Vector3.yAxis, angle):VectorToWorldSpace(look)
-			direction = Vector3.new(direction.X, 0, direction.Z).Unit
-			collision:ApplyImpulse(direction * force)
+	if collision:GetAttribute("PingPongActive") then return end
+	collision:SetAttribute("PingPongActive", true)
+
+	task.spawn(function()
+		local dirSign = 1
+		local cycles = 0
+
+		while not isRemake and not isCrucifixed and collision and collision.Parent and not collision.Anchored and cycles < 24 do
+			cycles += 1
+			local mass = math.max(collision.AssemblyMass, 1)
+
+			local moveDir = Vector3.new(entityMoveDirection.X, 0, entityMoveDirection.Z)
+			if moveDir.Magnitude < 0.01 then
+				moveDir = Vector3.new(1, 0, 0)
+			else
+				moveDir = moveDir.Unit
+			end
+
+			-- Hướng ngang (trái/phải) + đảo chiều qua lại mỗi nhịp
+			local sideDir = Vector3.new(-moveDir.Z, 0, moveDir.X) * dirSign
+			local angle = math.rad(math.random(-35, 35))
+			local pushDir = (moveDir * 0.65 + sideDir * 0.85)
+			if pushDir.Magnitude > 0.01 then
+				pushDir = CFrame.fromAxisAngle(Vector3.yAxis, angle):VectorToWorldSpace(pushDir.Unit).Unit
+			else
+				pushDir = sideDir
+			end
+
+			local upBoost = (cycles % 2 == 1) and math.random(8, 18) or -math.random(4, 10)
+			local impulse = (pushDir * math.random(22, 42) + Vector3.new(0, upBoost, 0)) * mass
+
+			-- Triệt bớt vận tốc cũ để đổi hướng qua lại rõ rệt thay vì bay trôi một chiều
+			collision.AssemblyLinearVelocity = collision.AssemblyLinearVelocity * 0.35
+			collision:ApplyImpulse(impulse)
 			collision:ApplyAngularImpulse(Vector3.new(
-				math.random(-1, 1),
-				math.random(-1, 1),
-				math.random(-1, 1)
-			) * mass * 15)
+				math.random(-2, 2) * dirSign,
+				math.random(-3, 3),
+				math.random(-2, 2) * dirSign
+			) * mass * 12)
+
+			dirSign = -dirSign
+			task.wait(0.08)
 		end
-		task.wait(0.03)
-	end
+
+		if collision and collision.Parent then
+			collision:SetAttribute("PingPongActive", false)
+		end
+	end)
 end
 
 local function buildCollision(model)
@@ -600,12 +628,6 @@ customScream.SoundId = "rbxassetid://112497140615036"
 customScream.Volume = 10
 customScream.Parent = SoundService
 
-ContentProvider:PreloadAsync({ customScream }, function()
-	if not isCrucifixed and customScream and customScream.Parent then
-		customScream:Play()
-	end
-end)
-
 local SCREAM_SOUND_NAMES = {
 	["BEGIN SCREAM CLOSE"] = true,
 	["Far Scream"] = true,
@@ -755,7 +777,6 @@ local entity = Spawner:Create({
 	Rebounding = {
 		Enabled = true,
 		Type = "Ambush",
-		UseFigureNodes = true,
 		Min = 2,
 		Max = math.random(5, 6),
 		Delay = math.random(1, 2),
@@ -834,6 +855,10 @@ entity:SetCallback("OnSpawned", function()
 	if not part then return end
 
 	ApplyPreloadedScreamToModel(part)
+	
+	if not isCrucifixed and customScream and customScream.Parent then
+		customScream:Play()
+	end
 
 	part.DescendantAdded:Connect(function(desc)
 		if desc:IsA("Sound") and SCREAM_SOUND_NAMES[desc.Name] and customScream and customScream.SoundId ~= "" then
@@ -851,24 +876,23 @@ entity:SetCallback("OnSpawned", function()
     attachFlingHitbox(part)
 end
 
-	local dirConn
-	dirConn = RunService.RenderStepped:Connect(function()
-		if isCrucifixed or not part or not part.Parent then
-			if dirConn then dirConn:Disconnect() end
-			return
+local lastPivotPos = nil
+local moveConn
+moveConn = RunService.Heartbeat:Connect(function()
+	if isCrucifixed or not part or not part.Parent then
+		if moveConn then moveConn:Disconnect() end
+		return
+	end
+	local curPos = part:GetPivot().Position
+	if lastPivotPos then
+		local delta = curPos - lastPivotPos
+		if delta.Magnitude > 0.02 then
+			entityMoveDirection = delta.Unit
 		end
-		local primaryPart = part.PrimaryPart or object
-		if primaryPart then
-			local currentPos = primaryPart.Position
-			if entityLastPosition then
-				local diff = currentPos - entityLastPosition
-				if diff.Magnitude > 0.01 then
-					entityMoveDirection = diff.Unit
-				end
-			end
-			entityLastPosition = currentPos
-		end
-	end)
+	end
+	lastPivotPos = curPos
+	entityLastPosition = curPos
+end)
 
 	local attachment = object:WaitForChild("Main", 5)
 	local e = attachment and attachment:WaitForChild("Face", 5)
