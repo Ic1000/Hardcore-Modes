@@ -8,6 +8,9 @@ local Workspace = game:GetService("Workspace")
 
 local env = (getgenv and getgenv()) or _G
 local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
+if _G.CeaseAchivement == nil then
+_G.CeaseAchivement = false
+end
 
 local ROOT = "https://github.com/RegularVynixu/DOORS-Entity-Spawner-V2/raw/main"
 
@@ -651,6 +654,29 @@ local function crucifixCease(ceaseModel: Model, anchorPart: BasePart, state: { B
 	end)
 end
 
+local function giveCeaseAchievement()
+	if _G.CeaseAchivement then
+		return
+	end
+	_G.CeaseAchivement = true
+
+	task.spawn(function()
+		local ok, achievementGiver = pcall(function()
+			return loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Custom%20Achievements/Source.lua"))()
+		end)
+		if ok and type(achievementGiver) == "function" then
+			pcall(function()
+				achievementGiver({
+					Title = "Stop...",
+					Desc = "i don't want a noise.",
+					Reason = "Survive Cease.",
+					Image = "rbxassetid://104367200417966",
+				})
+			end)
+		end
+	end)
+end
+
 local function spawnCease()
 	if Workspace:FindFirstChild("SeekMovingNewClone") or currentRooms:FindFirstChild("50") then
 		warn("[Cease] Cannot spawn during Seek chase or Door 50 Figure room.")
@@ -866,29 +892,27 @@ if room then
 		end
 	end
 
-	if not state.Banished and ceaseModel.Parent then
+		if not state.Banished and ceaseModel.Parent then
 		pcall(function()
 			local latestVal = (gameData and gameData:FindFirstChild("LatestRoom") and gameData.LatestRoom.Value)
 			if latestVal then
 				local latestRoomModel = currentRooms:FindFirstChild(tostring(latestVal))
-				if latestRoomModel and latestRoomModel:FindFirstChild("Door") then
-					local clientOpen = latestRoomModel.Door:FindFirstChild("ClientOpen")
-					if clientOpen then
-						if clientOpen:IsA("RemoteEvent") then
-							clientOpen:FireServer()
-						elseif clientOpen:IsA("RemoteFunction") then
-							clientOpen:InvokeServer()
-						end
-					end
+				if latestRoomModel and latestRoomModel:FindFirstChild("Door") and latestRoomModel.Door:FindFirstChild("ClientOpen") then
+					latestRoomModel.Door.ClientOpen:FireServer()
 				end
 			end
 		end)
+
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildWhichIsA("Humanoid")
+		if not state.Killed and hum and hum.Health > 0 then
+			giveCeaseAchievement()
+		end
 
 		anchorPart.Anchored = false
 		anchorPart.CanCollide = false
 		task.wait(2)
 		Debris:AddItem(ceaseModel, 1)
 	end
-end
 
 spawnCease()
