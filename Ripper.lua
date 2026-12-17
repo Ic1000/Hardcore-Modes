@@ -25,8 +25,8 @@ local BASE_SPEED = (getgenv and getgenv().FasterTrouble) and 162.5 or 130
 
 local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
 
-local DETECT_RANGE = 50
-local BREAK_DETECT_RANGE = 55
+local DETECT_RANGE = 0
+local BREAK_DETECT_RANGE = 0
 local RAYCAST_INTERVAL = 0
 local BREAK_RAYCAST_INTERVAL = 0
 
@@ -1516,6 +1516,411 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 end
 
 -- ========================================================
+-- FLING OBJECT HITBOX + ÂM THANH PHÁ ĐỒ
+-- ========================================================
+local attachFlingHitbox
+do
+	local TARGET_MASS = 0
+	local HITBOX_SIZE = Vector3.new(60, 60, 60)
+
+	local FLING_SOUNDS = {
+		{ id = 4004052860, pitch = 0.5, speed = 0.5 },
+		{ id = 7142857558, pitch = 0.5, speed = 0.5 },
+		{ id = 2174790942, pitch = 0.4, speed = 0.4 },
+		{ id = 7142843615, pitch = 0.4, speed = 0.4 },
+		{ id = 9125992545, pitch = 0.5, speed = 0.5 },
+	}
+
+	local blacklist = {
+		"wardrobe", "rafter", "bed", "rug", "carpet", "sideroom", "key", "drawer", "breaker",
+		"table", "desk", "gold", "dresser", "rift", "chest", "floor", "wall", "door", "ceiling",
+		"light", "beam", "model", "chandelier", "window", "curtain", "gate", "stairs", "vent",
+		"lattice", "barrelstack", "smoothie", "rolltop", "dupe", "boards", "crucifix",
+		"flashlight", "moonfloat", "lockpick", "candle", "skeleton key", "fireplace"
+	}
+
+	local flungModels = setmetatable({}, { __mode = "k" })
+
+	local function hasAncestorContaining(object, text)
+		local parent = object.Parent
+		while parent do
+			if parent:IsA("Model") then
+				if string.find(string.lower(parent.Name), text, 1, true) then
+					return true
+				end
+			end
+			if parent == CurrentRooms then break end
+			parent = parent.Parent
+		end
+		return false
+	end
+
+	local function isBlacklisted(object)
+		local name = string.lower(object.Name)
+
+		if object:IsA("BasePart") then
+			if string.find(name, "book", 1, true) then
+				return not hasAncestorContaining(object, "book")
+			end
+			if string.find(name, "light", 1, true) then
+				return not hasAncestorContaining(object, "book")
+			end
+			if string.find(name, "wall", 1, true) then
+				return not hasAncestorContaining(object, "pillar")
+			end
+			if string.find(name, "board", 1, true) then
+				return not hasAncestorContaining(object, "wooden")
+			end
+		end
+
+		for _, blacklistName in ipairs(blacklist) do
+			if string.find(name, blacklistName, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isInside(instance, model)
+		return instance == model or instance:IsDescendantOf(model)
+	end
+
+	local function hasTargetParent(model, room)
+		local parent = model.Parent
+		while parent and parent ~= room do
+			if parent:IsA("Model") and not isBlacklisted(parent) then
+				return true
+			end
+			parent = parent.Parent
+		end
+		return false
+	end
+
+	local function shakeCollision(collision)
+		if not collision or collision.Anchored then return end
+		if collision:GetAttribute("Shaken") then return end
+		collision:SetAttribute("Shaken", true)
+
+		local mass = collision.AssemblyMass
+		local force = mass * 5
+
+		for _ = 1, 8 do
+			if collision.Parent and not collision.Anchored then
+				local look = collision.CFrame.LookVector
+				look = Vector3.new(look.X, 0, look.Z)
+
+				if look.Magnitude > 0 then
+					look = look.Unit
+
+					local angle = math.rad(math.random(-60, 60))
+					local direction = CFrame.fromAxisAngle(Vector3.yAxis, angle):VectorToWorldSpace(look)
+					direction = Vector3.new(direction.X, 0, direction.Z).Unit
+
+					collision:ApplyImpulse(direction * force)
+					collision:ApplyAngularImpulse(
+						Vector3.new(math.random(-1, 1), math.random(-1, 1), math.random(-1, 1)) * mass * 15
+					)
+				end
+				task.wait(0.03)
+			end
+		end
+	end
+
+	local function buildCollision(model)
+		local existingCollision
+		local hasScriptCollision = false
+
+		for _, v in ipairs(model:GetDescendants()) do
+			if v:IsA("BasePart") and v.Name == "Collision" and v:GetAttribute("WindCollision") == true then
+				hasScriptCollision = true
+				if v:GetAttribute("Picked") ~= true then
+					existingCollision = v
+					break
+				end
+			end
+		end
+
+		if existingCollision then return existingCollision end
+		if hasScriptCollision then return nil end
+
+		local parts = {}
+		for _, v in ipairs(model:GetDescendants()) do
+			if v:IsA("BasePart") and v.Name ~= "Collision" and not isBlacklisted(v) then
+				table.insert(parts, v)
+			end
+		end
+		if #parts == 0 then return nil end
+
+		local cf, size = model:GetBoundingBox()
+		local volume = size.X * size.Y * size.Z
+		if volume <= 0 then return nil end
+
+		local density = math.clamp(TARGET_MASS / volume, 0.0001, 100)
+
+		local collision = Instance.new("Part")
+		collision.Name = "Collision"
+		collision.Size = size
+		collision.CFrame = cf
+		collision.Transparency = 1
+		collision.CanCollide = true
+		collision.CanTouch = true
+		collision.CanQuery = true
+		collision.CastShadow = false
+		collision.Anchored = true
+		collision.Massless = false
+		collision.CustomPhysicalProperties = PhysicalProperties.new(density, 0.3, 0.5, 1, 1)
+		collision:SetAttribute("WindCollision", true)
+		collision:SetAttribute("Picked", false)
+		collision.Parent = model
+
+		collision:GetPropertyChangedSignal("Anchored"):Connect(function()
+			if not collision.Anchored then
+				task.spawn(shakeCollision, collision)
+			end
+		end)
+
+		for _, v in ipairs(model:GetDescendants()) do
+			if v:IsA("WeldConstraint") or v:IsA("Weld") or v:IsA("ManualWeld")
+				or v:IsA("Motor6D") or v:IsA("Snap") or v:IsA("Glue") or v:IsA("RigidConstraint") then
+				local p0, p1 = v.Part0, v.Part1
+				if p0 and p1 and isInside(p0, model) ~= isInside(p1, model) then
+					v:Destroy()
+				end
+			end
+		end
+
+		for _, part in ipairs(parts) do
+			part.Anchored = false
+			part.CanCollide = false
+			part.CanTouch = false
+			part.CanQuery = false
+			part.Massless = true
+
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = collision
+			weld.Part1 = part
+			weld.Parent = collision
+		end
+
+		return collision
+	end
+
+	local BREAKING_SOUND_URLS = {
+	{ "https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie" },
+	{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/Ripper%20bresking%20stuff%202.mp3", "kdjjccj" },
+	{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/RipperBreakingstuff3.mp3", "jckdkxjchjjdj" },
+}
+
+-- Tải sẵn SoundId từ GitHub 1 lần để lúc va chạm phát ngay, không bị giật lag tải file
+local cachedGitSoundIds = {}
+for i, entry in ipairs(BREAKING_SOUND_URLS) do
+	local ok, snd = pcall(function()
+		return GetGitSound(entry[1], entry[2])
+	end)
+	if ok and snd and snd.SoundId ~= "" then
+		cachedGitSoundIds[i] = snd.SoundId
+		snd:Destroy()
+	end
+end
+
+local function playFlingSound(position)
+	local holder = Instance.new("Part")
+	holder.Name = "FlingSoundPart"
+	holder.Size = Vector3.new(0.2, 0.2, 0.2)
+	holder.Transparency = 1
+	holder.Anchored = true
+	holder.CanCollide = false
+	holder.CanTouch = false
+	holder.CanQuery = false
+	holder.CastShadow = false
+	holder.Position = position
+	holder.Parent = Workspace
+
+	-- 1. Âm thanh rbx (FLING_SOUNDS)
+	local data = FLING_SOUNDS[math.random(1, #FLING_SOUNDS)]
+	local rbxSound = Instance.new("Sound")
+	rbxSound.Name = "RbxFlingSound"
+	rbxSound.SoundId = "rbxassetid://" .. data.id
+	rbxSound.PlaybackSpeed = data.speed
+	pcall(function() rbxSound.Pitch = data.pitch end)
+	rbxSound.TimePosition = 0.017
+	rbxSound.Volume = 2
+	rbxSound.RollOffMaxDistance = 100
+	rbxSound.Parent = holder
+	rbxSound:Play()
+
+	-- 2. Âm thanh GitHub phát chung trên cùng holder
+	if #cachedGitSoundIds > 0 then
+		local gitSound = Instance.new("Sound")
+		gitSound.Name = "GitBreakingSound"
+		gitSound.SoundId = cachedGitSoundIds[math.random(1, #cachedGitSoundIds)]
+		gitSound.PlaybackSpeed = 1
+		gitSound.Volume = 4
+		gitSound.RollOffMaxDistance = 130
+		gitSound.Parent = holder
+		gitSound:Play()
+	end
+
+	task.delay(8, function()
+		if holder and holder.Parent then
+			holder:Destroy()
+		end
+	end)
+end
+
+	local function isFlung(model)
+		if flungModels[model] then return true end
+		local p = model
+		while p and p ~= CurrentRooms do
+			if p:GetAttribute("EntityFlung") then return true end
+			p = p.Parent
+		end
+		return false
+	end
+
+	local function flingModel(model)
+		if isFlung(model) then return end
+		flungModels[model] = true
+		model:SetAttribute("EntityFlung", true)
+
+		local ok, cf = pcall(function()
+			return (model:GetBoundingBox())
+		end)
+		local center = ok and cf.Position or model:GetPivot().Position
+
+		local collision = buildCollision(model)
+		if not collision then return end
+
+		collision:SetAttribute("Picked", true)
+		playFlingSound(center)
+
+		if collision.Anchored then
+			collision.Anchored = false
+		else
+			task.spawn(shakeCollision, collision)
+		end
+	end
+
+	local function resolveTarget(part)
+		local room = part
+		while room and room.Parent ~= CurrentRooms do
+			room = room.Parent
+		end
+		if not room or not room:IsA("Model") then return nil end
+
+		local current = part.Parent
+		while current and current ~= room do
+			if current:IsA("Model")
+				and not isBlacklisted(current)
+				and not hasTargetParent(current, room) then
+				return current
+			end
+			current = current.Parent
+		end
+		return nil
+	end
+
+	local function hasLineOfSight(origin, targetPart, target, model, hitbox)
+		local char = LocalPlayer.Character
+		local ignore = { model, hitbox }
+		if char then table.insert(ignore, char) end
+
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		rp.RespectCanCollide = true
+
+		local dir = targetPart.Position - origin
+
+		for _ = 1, 15 do
+			rp.FilterDescendantsInstances = ignore
+			local r = Workspace:Raycast(origin, dir, rp)
+			if not r then return true end
+
+			local inst = r.Instance
+			if inst == targetPart or inst:IsDescendantOf(target) then
+				return true
+			end
+
+			if not inst:IsDescendantOf(CurrentRooms) then
+				table.insert(ignore, inst)
+			elseif resolveTarget(inst) then
+				table.insert(ignore, inst)
+			else
+				return false
+			end
+		end
+		return true
+	end
+
+	attachFlingHitbox = function(model)
+		local rootPart = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+		if not rootPart then return end
+
+		local cf = model:GetBoundingBox()
+
+		local hitbox = Instance.new("Part")
+		hitbox.Name = "FlingHitbox"
+		hitbox.Size = HITBOX_SIZE
+		hitbox.CFrame = cf
+		hitbox.Transparency = 1
+		hitbox.CanCollide = false
+		hitbox.CanTouch = false
+		hitbox.CanQuery = false
+		hitbox.CastShadow = false
+		hitbox.Massless = true
+		hitbox.Anchored = false
+		hitbox.Parent = Workspace
+
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = rootPart
+		weld.Part1 = hitbox
+		weld.Parent = hitbox
+
+		local params = OverlapParams.new()
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = { CurrentRooms }
+
+		local conn
+		local acc = 0
+
+		local function cleanup()
+			if conn then conn:Disconnect() conn = nil end
+			if hitbox then hitbox:Destroy() hitbox = nil end
+		end
+
+		conn = RunService.Heartbeat:Connect(function(dt)
+			if not hitbox or not model.Parent or isBanished then
+				cleanup()
+				return
+			end
+
+			acc += dt
+			if acc < 0.05 then return end
+			acc = 0
+
+			local origin = hitbox.Position
+			local failed = {}
+
+			for _, part in ipairs(Workspace:GetPartBoundsInBox(hitbox.CFrame, hitbox.Size, params)) do
+				if not part:IsDescendantOf(model) then
+					local target = resolveTarget(part)
+					if target and not isFlung(target) and (failed[target] or 0) < 3 then
+						if hasLineOfSight(origin, part, target, model, hitbox) then
+							flingModel(target)
+						else
+							failed[target] = (failed[target] or 0) + 1
+						end
+					end
+				end
+			end
+		end)
+
+		model.Destroying:Once(cleanup)
+		return cleanup
+	end
+end
+
+-- ========================================================
 -- KHỞI CHẠY RIPPER ĐỘC LẬP
 -- ========================================================
 local function StartRipperStandalone()
@@ -1588,48 +1993,8 @@ local function StartRipperStandalone()
 
 	local ripe = entityModel:FindFirstChild("Ripe") or primaryPart
 
-	if not isRemake then
-		local urls = {
-			{ "https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie" },
-			{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/Ripper%20bresking%20stuff%202.mp3", "kdjjccj" },
-			{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/RipperBreakingstuff3.mp3", "jckdkxjchjjdj" },
-		}
-		local pick = urls[math.random(1, #urls)]
-		local Github = GetGitSound(pick[1], pick[2])
-
-		local breaking = Instance.new("Sound")
-		if Github then breaking.SoundId = Github.SoundId end
-		breaking.PlaybackSpeed = 1
-		breaking.Parent = Workspace
-		breaking.Looped = false
-		breaking.RollOffMaxDistance = 1000000000
-		breaking.Volume = 6
-
-		task.spawn(function()
-			local conn
-			conn = RunService.Heartbeat:Connect(function()
-				local char = LocalPlayer.Character
-				local hrp = char and char:FindFirstChild("HumanoidRootPart")
-				if not hrp or not ripe or not ripe.Parent or not breaking.Parent or isBanished then
-					if conn then conn:Disconnect() end
-					return
-				end
-				if (ripe.Position - hrp.Position).Magnitude <= 100 then
-					if not breaking.IsPlaying then breaking:Play() end
-				else
-					if breaking.IsPlaying then breaking:Stop() end
-				end
-			end)
-			breaking.Ended:Connect(function()
-				if conn then conn:Disconnect() end
-			end)
-		end)
-
-		task.spawn(function()
-			pcall(function()
-				loadstring(game:HttpGet("https://raw.githubusercontent.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/refs/heads/main/Flingingstuff"))()
-			end)
-		end)
+		if not isRemake then
+		attachFlingHitbox(entityModel)
 	end
 
 	local roomChangedConn = CurrentRooms.ChildAdded:Connect(function(newRoom)
