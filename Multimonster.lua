@@ -755,6 +755,7 @@ local entity = Spawner:Create({
 	Rebounding = {
 		Enabled = true,
 		Type = "Ambush",
+		UseFigureNodes = true,
 		Min = 2,
 		Max = math.random(5, 6),
 		Delay = math.random(1, 2),
