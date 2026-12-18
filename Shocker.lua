@@ -57,6 +57,81 @@ local function SafeGiveBadge()
 	end)
 end
 
+local env = (getgenv and getgenv()) or _G
+env.ShockerDeathCount = env.ShockerDeathCount or 0
+
+local DeathLines = {
+	Guiding = {
+		[1] = {
+			"You died to who you call Shocker...",
+			"Do not stare directly at it when you hear the spark.",
+			"Look away immediately to survive."
+		},
+		[2] = {
+			"Shocker is back again.",
+			"Keep your camera off its body until it leaves.",
+			"A quick turn saves your run."
+		},
+		fallback = {
+			"You have faced Shocker many times now.",
+			"Stay calm, glance away, and listen for the cue.",
+			"Don't let curiosity cost you another door."
+		}
+	},
+	Curious = {
+		[1] = {
+			"Curious Light noted your encounter with Shocker.",
+			"Direct eye contact triggered the discharge.",
+			"Avert your gaze next time to see what happens."
+		},
+		[2] = {
+			"Another attempt ended by Shocker.",
+			"The same reaction repeats when you keep looking.",
+			"Try looking away right as it manifests."
+		},
+		fallback = {
+			"Repeatedly meeting Shocker yields the same result.",
+			"Shift your view away before the charge completes.",
+			"Adjust your timing and try again."
+		}
+	}
+}
+
+local function GetCurrentFloorLower()
+	local gameData = ReplicatedStorage:FindFirstChild("GameData")
+	local floorObj = gameData and gameData:FindFirstChild("Floor")
+	return floorObj and tostring(floorObj.Value):lower() or ""
+end
+
+local function ShowShockerDeathScreen()
+	env.ShockerDeathCount = (env.ShockerDeathCount or 0) + 1
+	local deathNum = env.ShockerDeathCount
+
+	local floorName = GetCurrentFloorLower()
+	local isGuidingFloor = (floorName == "hotel" or floorName == "mines")
+	local lightStyle = isGuidingFloor and "Guiding" or "Curious"
+	local hintColor = isGuidingFloor and "Blue" or "Yellow"
+
+	local pool = DeathLines[lightStyle]
+	local lines = pool[deathNum] or pool.fallback
+
+	pcall(function()
+		local stats = ReplicatedStorage:FindFirstChild("GameStats")
+		local pStat = stats and stats:FindFirstChild("Player_" .. player.Name)
+		if pStat and pStat:FindFirstChild("Total") and pStat.Total:FindFirstChild("DeathCause") then
+			pStat.Total.DeathCause.Value = "Shocker"
+		end
+	end)
+
+	pcall(function()
+		local remotes = ReplicatedStorage:FindFirstChild("RemotesFolder") or ReplicatedStorage:FindFirstChild("Bricks")
+		local deathHint = remotes and remotes:FindFirstChild("DeathHint")
+		if deathHint and firesignal then
+			firesignal(deathHint.OnClientEvent, lines, hintColor)
+		end
+	end)
+end
+
 --// TẢI ASSET HIỆU ỨNG TRỪ TÀ (REPENTANCE) BẰNG HÀM VYNIXU CHUẨN
 local repentanceAsset = nil
 pcall(function()
@@ -634,8 +709,19 @@ local function Attack()
 	tween:Play()
 	tween.Completed:Wait()
 
-	humanoid:TakeDamage(DAMAGE)
-	scream:Play()
+	local diedConn
+diedConn = humanoid.Died:Once(function()
+	ShowShockerDeathScreen()
+end)
+
+humanoid:TakeDamage(DAMAGE)
+scream:Play()
+
+task.delay(2, function()
+	if diedConn and diedConn.Connected then
+		diedConn:Disconnect()
+	end
+end)
 
 	local original = camera.CFrame
 	local duration = 0.8
