@@ -31,8 +31,8 @@ local function ReleaseReboundLock()
 	end
 end
 
-if env.ReboundAchivement ~= nil then
-	env.ReboundAchivement = true
+if env.ReboundAchivement == nil then
+	env.ReboundAchivement = false
 end
 
 local VYNIXU_ROOT = "https://github.com/RegularVynixu/DOORS-Entity-Spawner-V2/raw/main"
@@ -83,16 +83,27 @@ local function IsSeekOrBossRoomActive(): boolean
 	return false
 end
 
-local activeCleanupFn = nil
+local cleanupTasks = {}
+local function RegisterCleanup(fn)
+	if typeof(fn) == "function" then
+		table.insert(cleanupTasks, fn)
+	end
+end
+
+local function RunAllCleanups()
+	for i = #cleanupTasks, 1, -1 do
+		local fn = cleanupTasks[i]
+		cleanupTasks[i] = nil
+		pcall(fn)
+	end
+end
+
 local function AbortReboundForEvent()
 	if isAbortedByEvent or isBanished then return end
 	isAbortedByEvent = true
 	isJumpscaring = false
 	completedFullCycleAndDestroyed = false
-	if activeCleanupFn then
-		pcall(activeCleanupFn)
-		activeCleanupFn = nil
-	end
+	RunAllCleanups()
 	ReleaseReboundLock()
 end
 
@@ -334,10 +345,13 @@ end
 
 -- ====== THÀNH TỰU KHI REBOUND ĐI HẾT VÒNG VÀ DESTROY ======
 local function GiveReboundAchievement()
+	if env.ReboundAchivement then return end
 	if isBanished or isAbortedByEvent or not completedFullCycleAndDestroyed then return end
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildWhichIsA("Humanoid")
 	if not hum or hum.Health <= 0 then return end
+
+	env.ReboundAchivement = true
 
 	task.spawn(function()
 		local ok, achievementGiver = pcall(function()
@@ -721,7 +735,7 @@ end
 		end
 	end
 
-	activeCleanupFn = CleanupCurrentEntity
+	RegisterCleanup(CleanupCurrentEntity)
 
 	if IsSeekOrBossRoomActive() then
 		AbortReboundForEvent()
@@ -833,17 +847,16 @@ end
 				end
 			end)
 
-			task.spawn(function()
+									task.spawn(function()
 				TweenService:Create(Static, TweenInfo.new(0.5), { ImageTransparency = 0.8 }):Play()
 				TweenService:Create(ReboundImg, TweenInfo.new(0.5), { Size = JSSIZE.Size, Position = JSSIZE.Position }):Play()
 
-								task.wait(0.3)
+				task.wait(0.3)
 				if not isBanished and not isAbortedByEvent and IsPlayerAlive(char) and not IsCharacterHidden(char, hrp) then
 					local hum = char:FindFirstChildWhichIsA("Humanoid")
 					if hum then
 						hum.Health = 0
 					end
-				end
 
 					pcall(function()
 						local gameStats = ReplicatedStorage:FindFirstChild("GameStats")
@@ -951,9 +964,9 @@ local function RunReboundSequence()
 	Warn.Saturation = -0.7
 	Warn.Contrast = 0.2
 
-	activeCleanupFn = function()
-		if Warn and Warn.Parent then Warn:Destroy() end
-	end
+	RegisterCleanup(function()
+	if Warn and Warn.Parent then Warn:Destroy() end
+end)
 
 	TweenService:Create(Warn, TweenInfo.new(15), {
 		TintColor = Color3.fromRGB(255, 255, 255),
