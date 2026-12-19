@@ -58,6 +58,110 @@ local CrucifixColors = {
 	["curious"] = Color3.fromRGB(255, 227, 137),
 }
 
+local ReboundDeathConfig = {
+	Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
+	AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious (bị liệt nếu Type ~= "Auto")
+	CounterKey = "Rebound",
+	Limit = nil, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
+	Hints = {
+		"You died to who you call Rebound...",
+		"He makes his presence known and keeps coming back...",
+		"Hide when this happens!",
+	},
+	GuidingHints = {
+		[1] = {
+			"You died to who you call Rebound...",
+			"He makes his presence known and keeps coming back...",
+			"Hide when this happens!",
+		},
+		[2] = {
+			"Rebound caught you on a return pass.",
+			"Stay inside a hiding spot until the rebound cycle finishes.",
+			"Do not leave cover early just because the first rush passed.",
+		},
+	},
+	CuriousHints = {
+		[1] = {
+			"Rebound registered you outside cover during its rebound cycle.",
+			"It tracks visibility across both outbound and return passes.",
+			"Break line of sight earlier next time.",
+		},
+		[2] = {
+			"The same outcome occurred with Rebound.",
+			"Watch the timing between rooms before stepping out.",
+			"Confirm cover before the next pass begins.",
+		},
+	},
+	Cause = "Rebound",
+}
+
+local ReboundDeathTypes = {
+	Yellow = { "yellow", "curious" },
+	Blue = { "blue", "guiding" },
+}
+
+local function GetReboundFloorName()
+	local gameData = ReplicatedStorage:FindFirstChild("GameData")
+	local floorObj = gameData and gameData:FindFirstChild("Floor")
+	return floorObj and tostring(floorObj.Value) or ""
+end
+
+local function ResolveReboundDeathHints(deathCfg)
+	env.ReboundDeathCounts = env.ReboundDeathCounts or {}
+
+	local cfgType = string.lower(tostring((deathCfg and deathCfg.Type) or "Auto"))
+	local isAutoType = (cfgType == "auto" or cfgType == "")
+	local autoFloorActive = isAutoType and (deathCfg.AutoFloorByGuiding == true)
+
+	local floorLower = string.lower(GetReboundFloorName())
+	local isGuidingFloor = (floorLower == "hotel" or floorLower == "mines")
+
+	local style = "Guiding"
+	if autoFloorActive then
+		style = isGuidingFloor and "Guiding" or "Curious"
+	elseif table.find(ReboundDeathTypes.Yellow, cfgType) then
+		style = "Curious"
+	elseif table.find(ReboundDeathTypes.Blue, cfgType) then
+		style = "Guiding"
+	else
+		style = "Guiding"
+	end
+
+	local counterKey = (typeof(deathCfg.CounterKey) == "string" and deathCfg.CounterKey ~= "")
+		and deathCfg.CounterKey
+		or "Rebound"
+
+	local rawCount = (env.ReboundDeathCounts[counterKey] or 0) + 1
+	env.ReboundDeathCounts[counterKey] = rawCount
+
+	local limitNum = tonumber(deathCfg.Limit)
+	local effectiveCount = rawCount
+	if limitNum and limitNum > 0 then
+		local wholeLimit = math.floor(limitNum)
+		if wholeLimit > 0 then
+			effectiveCount = ((rawCount - 1) % wholeLimit) + 1
+		end
+	end
+
+	local pool = (style == "Curious")
+		and (deathCfg.CuriousHints or deathCfg.Hints)
+		or (deathCfg.GuidingHints or deathCfg.Hints)
+
+	local hints = nil
+	if typeof(pool) == "table" and #pool > 0 then
+		if pool[effectiveCount] ~= nil then
+			hints = pool[effectiveCount]
+		elseif typeof(pool[1]) == "table" then
+			hints = pool[math.min(effectiveCount, #pool)]
+		else
+			hints = pool
+		end
+	end
+
+	local colour = (style == "Curious") and "Yellow" or "Blue"
+	return hints, colour
+end
+
 -- ====== KIỂM TRA SEEK VÀ PHÒNG 50 / 100 ======
 local function IsSeekOrBossRoomActive(): boolean
 	if workspace:FindFirstChild("SeekMoving") or workspace:FindFirstChild("SeekMovingNewClone") then
@@ -858,20 +962,20 @@ end
 						hum.Health = 0
 					end
 
-					pcall(function()
+										pcall(function()
 						local gameStats = ReplicatedStorage:FindFirstChild("GameStats")
 						local playerStat = gameStats and gameStats:FindFirstChild("Player_" .. LocalPlayer.Name)
 						if playerStat and playerStat:FindFirstChild("Total") and playerStat.Total:FindFirstChild("DeathCause") then
-							playerStat.Total.DeathCause.Value = "Rebound"
+							local cause = (ReboundDeathConfig.Cause and ReboundDeathConfig.Cause ~= "")
+								and ReboundDeathConfig.Cause
+								or "Rebound"
+							playerStat.Total.DeathCause.Value = cause
 						end
 
+						local hints, colour = ResolveReboundDeathHints(ReboundDeathConfig)
 						local remotesFolder = ReplicatedStorage:FindFirstChild("RemotesFolder") or ReplicatedStorage:FindFirstChild("Bricks")
-						if remotesFolder and remotesFolder:FindFirstChild("DeathHint") and firesignal then
-							firesignal(remotesFolder.DeathHint.OnClientEvent, {
-								"You died to who you call Rebound...",
-								"He makes his presence known and keeps coming back...",
-								"Hide when this happens!"
-							}, "Blue")
+						if hints and #hints > 0 and remotesFolder and remotesFolder:FindFirstChild("DeathHint") and firesignal then
+							firesignal(remotesFolder.DeathHint.OnClientEvent, hints, colour)
 						end
 					end)
 				end
