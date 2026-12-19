@@ -144,15 +144,21 @@ local entity = Spawner:Create({
 		Break = true
 	},
 	Death = {
-		Type = "Guiding",
-		Hints = {
-			"You died to A-200..",
-			"Once he appears you can hear a thud as a cue...",
-			"He is really fast...",
-			"He will give you time to hide, so hide once you hear him!"
-		},
-		Cause = "A-200"
-	}
+    Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
+    AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious
+    CounterKey = "", -- Rỗng thì tự lấy Entity.Name để đếm riêng
+    Limit = 2, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
+    Hints = {"You Died To A-200", "Hide", "If", "You Can"},
+    GuidingHints = {
+        [1] = {"You died because of A-200.", "The lights will flash intensely when the entity appears.", "The entity is extremely fast—you must hide immediately."},
+        [2] = {"You died because of the A-200 again.", "Keep in mind that the entity is fast and has a continuously flashing light.", "Remember that."},
+    },
+    CuriousHints = {
+        [1] = {"Were you killed by A-200?", "Perhaps you don't know how to deal with the entity, do you?", "Take cover if you hear the wind—just keep that in mind."},
+        [2] = {"We meet again...", "flashing lights and the sound of wind", "remember this"},
+    },
+    Cause = "A-200"
+}
 })
 
 entity:SetCallback("OnSpawned", function()
