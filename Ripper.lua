@@ -23,10 +23,117 @@ local ENTITY_ASSET_URL = "https://github.com/eoyoustme/Hardcore/blob/main/Ripper
 local RED_COLOR = Color3.fromRGB(255, 25, 25)
 local BASE_SPEED = (getgenv and getgenv().FasterTrouble) and 162.5 or 130
 
+local RipperDeathConfig = {
+	Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
+	AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious (bị liệt nếu Type ~= "Auto")
+	CounterKey = "Ripper",
+	Limit = nil, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
+	Hints = {
+		"You died to Ripper...",
+		"Pay attention when doors slam or rooms shake...",
+		"Stay out of sight and don't let it spot you!",
+	},
+	GuidingHints = {
+		[1] = {
+			"You died to Ripper...",
+			"Pay attention when doors slam or rooms shake...",
+			"Stay out of sight and don't let it spot you!",
+		},
+		[2] = {
+			"Ripper caught you again.",
+			"Break line of sight or hide before it reaches the door.",
+			"Watch for door slams and room shakes.",
+		},
+	},
+	CuriousHints = {
+		[1] = {
+			"Ripper registered you in its direct sightline.",
+			"It tracks clear angles even while breaking through rooms.",
+			"Break line of sight earlier next time.",
+		},
+		[2] = {
+			"The same outcome occurred with Ripper.",
+			"Check cover angles as soon as the room flashes red.",
+			"Time your hiding spot before it closes in.",
+		},
+	},
+	Cause = "Ripper",
+}
+
+local RipperDeathTypes = {
+	Yellow = { "yellow", "curious" },
+	Blue = { "blue", "guiding" },
+}
+
+local function GetRipperFloorName()
+	local floorObj = FloorValue or GameData:FindFirstChild("Floor")
+	if floorObj and floorObj:IsA("ValueBase") then
+		return tostring(floorObj.Value or "")
+	end
+	local attrFloor = GameData:GetAttribute("Floor") or ReplicatedStorage:GetAttribute("Floor")
+	return attrFloor and tostring(attrFloor) or ""
+end
+
+local function ResolveRipperDeathHints(deathCfg)
+	env.RipperDeathCounts = env.RipperDeathCounts or {}
+
+	local cfgType = string.lower(tostring((deathCfg and deathCfg.Type) or "Auto"))
+	local isAutoType = (cfgType == "auto" or cfgType == "")
+	local autoFloorActive = isAutoType and (deathCfg.AutoFloorByGuiding == true)
+
+	local floorLower = string.lower(GetRipperFloorName())
+	local isGuidingFloor = (floorLower == "hotel" or floorLower == "mines")
+
+	local style = "Guiding"
+	if autoFloorActive then
+		style = isGuidingFloor and "Guiding" or "Curious"
+	elseif table.find(RipperDeathTypes.Yellow, cfgType) then
+		style = "Curious"
+	elseif table.find(RipperDeathTypes.Blue, cfgType) then
+		style = "Guiding"
+	else
+		style = "Guiding"
+	end
+
+	local counterKey = (typeof(deathCfg.CounterKey) == "string" and deathCfg.CounterKey ~= "")
+		and deathCfg.CounterKey
+		or "Ripper"
+
+	local rawCount = (env.RipperDeathCounts[counterKey] or 0) + 1
+	env.RipperDeathCounts[counterKey] = rawCount
+
+	local limitNum = tonumber(deathCfg.Limit)
+	local effectiveCount = rawCount
+	if limitNum and limitNum > 0 then
+		local wholeLimit = math.floor(limitNum)
+		if wholeLimit > 0 then
+			effectiveCount = ((rawCount - 1) % wholeLimit) + 1
+		end
+	end
+
+	local pool = (style == "Curious")
+		and (deathCfg.CuriousHints or deathCfg.Hints)
+		or (deathCfg.GuidingHints or deathCfg.Hints)
+
+	local hints = nil
+	if typeof(pool) == "table" and #pool > 0 then
+		if pool[effectiveCount] ~= nil then
+			hints = pool[effectiveCount]
+		elseif typeof(pool[1]) == "table" then
+			hints = pool[math.min(effectiveCount, #pool)]
+		else
+			hints = pool
+		end
+	end
+
+	local colour = (style == "Curious") and "Yellow" or "Blue"
+	return hints, colour
+end
+
 local isRemake = (env.HardcoreRemake == true) or (_G.HardcoreRemake == true) or (env.SelectedMode == "Remake")
 
-local DETECT_RANGE = 0
-local BREAK_DETECT_RANGE = 0
+local DETECT_RANGE = 50
+local BREAK_DETECT_RANGE = 55
 local RAYCAST_INTERVAL = 0
 local BREAK_RAYCAST_INTERVAL = 0
 
@@ -948,12 +1055,25 @@ end
 -- PHÁ CỬA / ĐẬP CỬA (RunBla + BẮT NHANH KHI ĐANG PHÁ CỬA + ĂN THÁNH GIÁ + RETRO SAFE)
 -- ========================================================
 local function FireClientOpenDoor()
-	if isRemake then return end
 	local latestRoomModel = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
 	if latestRoomModel and latestRoomModel:FindFirstChild("Door") and latestRoomModel.Door:FindFirstChild("ClientOpen") then
 		pcall(function()
 			latestRoomModel.Door.ClientOpen:FireServer()
 		end)
+	end
+end
+
+local function TryRemakeOpenLatestDoor()
+	if not isRemake then return end
+	if IsRetroFloor() then return end
+
+	local latestRoomModel = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value))
+	local doorModel = latestRoomModel and latestRoomModel:FindFirstChild("Door")
+	if not doorModel then return end
+
+	local clientOpen = doorModel:FindFirstChild("ClientOpen")
+	if clientOpen and clientOpen:IsA("RemoteEvent") then
+		FireClientOpenDoor()
 	end
 end
 
@@ -1480,17 +1600,17 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		sound.Parent = SoundService
 		sound:Play()
 
-		pcall(function()
-			ReplicatedStorage.GameStats["Player_" .. LocalPlayer.Name].Total.DeathCause.Value = "Ripper"
+				pcall(function()
+			local cause = (RipperDeathConfig.Cause and RipperDeathConfig.Cause ~= "")
+				and RipperDeathConfig.Cause
+				or "Ripper"
+			ReplicatedStorage.GameStats["Player_" .. LocalPlayer.Name].Total.DeathCause.Value = cause
 		end)
 
+		local hints, colour = ResolveRipperDeathHints(RipperDeathConfig)
 		local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
-		if remoteFolder and remoteFolder:FindFirstChild("DeathHint") then
-			firesignal(remoteFolder.DeathHint.OnClientEvent, {
-				"You died to Ripper...",
-				"Pay attention when doors slam or rooms shake...",
-				"Stay out of sight and don't let it spot you!"
-			}, "Blue")
+		if hints and #hints > 0 and remoteFolder and remoteFolder:FindFirstChild("DeathHint") and firesignal then
+			firesignal(remoteFolder.DeathHint.OnClientEvent, hints, colour)
 		end
 
 		task.wait()
@@ -2111,6 +2231,7 @@ local function StartRipperStandalone()
 			endSound:Play()
 
 			ShakeExplosionPreset()
+			TryRemakeOpenLatestDoor()
 			task.wait(1)
 
 			if entityModel and entityModel.Parent and not isJumpscaring and not isBanished then
