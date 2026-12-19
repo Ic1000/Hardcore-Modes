@@ -47,6 +47,135 @@ end
 
 local CRUCIFIX_COLOR = Color3.fromRGB(137, 207, 255) -- Đổi sang Color3.fromRGB(255, 227, 137) nếu thích vàng Curious
 
+local FrostbiteDeathConfig = {
+	Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
+	AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious (bị liệt nếu Type ~= "Auto")
+	CounterKey = "Frostbite",
+	Limit = nil, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
+	Hints = {
+		"You died to Frostbite...",
+		"Its chill drains you quickly if you don't carry a lit source.",
+		"Keep a lighter or active candle ready.",
+	},
+	GuidingHints = {
+		[1] = {
+			"You died to Frostbite...",
+			"Its chill drains you quickly if you don't carry a lit source.",
+			"Keep a lighter or active candle ready.",
+		},
+		[2] = {
+			"Frostbite froze you again.",
+			"Equip a lit lighter or active candle before the cold finishes you.",
+			"Stay near warmth and watch your health bar.",
+		},
+	},
+	CuriousHints = {
+		[1] = {
+			"Frostbite registered prolonged exposure without a light source.",
+			"Active flame tools slow or prevent its damage tick.",
+			"Check your equipped item earlier next time.",
+		},
+		[2] = {
+			"The same outcome occurred with Frostbite.",
+			"Timing your light source before the freeze peaks changes the result.",
+			"Keep a backup flame ready.",
+		},
+	},
+	Cause = "Frostbite",
+}
+
+local FrostbiteDeathTypes = {
+	Yellow = { "yellow", "curious" },
+	Blue = { "blue", "guiding" },
+}
+
+local function GetFrostbiteFloorName()
+	local data = ReplicatedStorage:FindFirstChild("GameData")
+	local floorObj = data and data:FindFirstChild("Floor")
+	return floorObj and tostring(floorObj.Value) or ""
+end
+
+local function ResolveFrostbiteDeathHints(deathCfg)
+	env.FrostbiteDeathCounts = env.FrostbiteDeathCounts or {}
+
+	local cfgType = string.lower(tostring((deathCfg and deathCfg.Type) or "Auto"))
+	local isAutoType = (cfgType == "auto" or cfgType == "")
+	local autoFloorActive = isAutoType and (deathCfg.AutoFloorByGuiding == true)
+
+	local floorLower = string.lower(GetFrostbiteFloorName())
+	local isGuidingFloor = (floorLower == "hotel" or floorLower == "mines")
+
+	local style = "Guiding"
+	if autoFloorActive then
+		style = isGuidingFloor and "Guiding" or "Curious"
+	elseif table.find(FrostbiteDeathTypes.Yellow, cfgType) then
+		style = "Curious"
+	elseif table.find(FrostbiteDeathTypes.Blue, cfgType) then
+		style = "Guiding"
+	else
+		style = "Guiding"
+	end
+
+	local counterKey = (typeof(deathCfg.CounterKey) == "string" and deathCfg.CounterKey ~= "")
+		and deathCfg.CounterKey
+		or "Frostbite"
+
+	local rawCount = (env.FrostbiteDeathCounts[counterKey] or 0) + 1
+	env.FrostbiteDeathCounts[counterKey] = rawCount
+
+	local limitNum = tonumber(deathCfg.Limit)
+	local effectiveCount = rawCount
+	if limitNum and limitNum > 0 then
+		local wholeLimit = math.floor(limitNum)
+		if wholeLimit > 0 then
+			effectiveCount = ((rawCount - 1) % wholeLimit) + 1
+		end
+	end
+
+	local pool = (style == "Curious")
+		and (deathCfg.CuriousHints or deathCfg.Hints)
+		or (deathCfg.GuidingHints or deathCfg.Hints)
+
+	local hints = nil
+	if typeof(pool) == "table" and #pool > 0 then
+		if pool[effectiveCount] ~= nil then
+			hints = pool[effectiveCount]
+		elseif typeof(pool[1]) == "table" then
+			hints = pool[math.min(effectiveCount, #pool)]
+		else
+			hints = pool
+		end
+	end
+
+	local colour = (style == "Curious") and "Yellow" or "Blue"
+	return hints, colour
+end
+
+local frostbiteDeathHintSent = false
+local function TriggerFrostbiteDeathHintOnce()
+	if frostbiteDeathHintSent then return end
+	frostbiteDeathHintSent = true
+
+	local hints, colour = ResolveFrostbiteDeathHints(FrostbiteDeathConfig)
+	if not hints or #hints == 0 then return end
+
+	task.spawn(function()
+		local mainUI = plr:FindFirstChild("PlayerGui") and plr.PlayerGui:FindFirstChild("MainUI")
+		local deathGui = mainUI and mainUI:FindFirstChild("Death")
+		if deathGui and not deathGui.Visible then
+			deathGui:GetPropertyChangedSignal("Visible"):Wait()
+		end
+
+		local remotes = ReplicatedStorage:FindFirstChild("RemotesFolder")
+		local deathHint = remotes and remotes:FindFirstChild("DeathHint")
+		if deathHint and firesignal then
+			pcall(function()
+				firesignal(deathHint.OnClientEvent, hints, colour)
+			end)
+		end
+	end)
+end
+
 -- TẢI HÀM TIỆN ÍCH CHUẨN VYNIXU (ĐẢM BẢO LoadCustomInstance HOẠT ĐỘNG HOÀN HẢO)
 pcall(function()
 	loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Functions.lua"))()
@@ -980,8 +1109,9 @@ local function setupCharacter(char)
 	if not hum then return end
 
 	if diedConn then diedConn:Disconnect() end
-	diedConn = hum.Died:Connect(function()
+		diedConn = hum.Died:Connect(function()
 		active = false
+		TriggerFrostbiteDeathHintOnce()
 	end)
 end
 
@@ -999,15 +1129,22 @@ task.spawn(function()
 			local hum = chr:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 then
 				local isProtected = IsLighterActive(chr)
-				if not isProtected and active then
+								if not isProtected and active then
 					hum:TakeDamage(5)
 					pcall(function()
 						local stats = ReplicatedStorage:FindFirstChild("GameStats")
 						local playerStat = stats and stats:FindFirstChild("Player_" .. plr.Name)
 						if playerStat and playerStat:FindFirstChild("Total") then
-							playerStat.Total.DeathCause.Value = "Frostbite"
+							local cause = (FrostbiteDeathConfig.Cause and FrostbiteDeathConfig.Cause ~= "")
+								and FrostbiteDeathConfig.Cause
+								or "Frostbite"
+							playerStat.Total.DeathCause.Value = cause
 						end
 					end)
+					if hum.Health <= 0 then
+						active = false
+						TriggerFrostbiteDeathHintOnce()
+					end
 				end
 			else
 				active = false
