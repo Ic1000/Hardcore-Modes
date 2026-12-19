@@ -951,18 +951,14 @@ end
 				end
 			end)
 
-									task.spawn(function()
+															task.spawn(function()
 				TweenService:Create(Static, TweenInfo.new(0.5), { ImageTransparency = 0.8 }):Play()
 				TweenService:Create(ReboundImg, TweenInfo.new(0.5), { Size = JSSIZE.Size, Position = JSSIZE.Position }):Play()
 
 				task.wait(0.3)
 				if not isBanished and not isAbortedByEvent and IsPlayerAlive(char) and not IsCharacterHidden(char, hrp) then
-					local hum = char:FindFirstChildWhichIsA("Humanoid")
-					if hum then
-						hum.Health = 0
-					end
-
-										pcall(function()
+					-- 1. Ghi DeathCause
+					pcall(function()
 						local gameStats = ReplicatedStorage:FindFirstChild("GameStats")
 						local playerStat = gameStats and gameStats:FindFirstChild("Player_" .. LocalPlayer.Name)
 						if playerStat and playerStat:FindFirstChild("Total") and playerStat.Total:FindFirstChild("DeathCause") then
@@ -971,13 +967,32 @@ end
 								or "Rebound"
 							playerStat.Total.DeathCause.Value = cause
 						end
-
-						local hints, colour = ResolveReboundDeathHints(ReboundDeathConfig)
-						local remotesFolder = ReplicatedStorage:FindFirstChild("RemotesFolder") or ReplicatedStorage:FindFirstChild("Bricks")
-						if hints and #hints > 0 and remotesFolder and remotesFolder:FindFirstChild("DeathHint") and firesignal then
-							firesignal(remotesFolder.DeathHint.OnClientEvent, hints, colour)
-						end
 					end)
+
+					-- 2. Giết người chơi (nhưng KHÔNG gọi StopActiveTween / s:Destroy để Rebound tiếp tục chạy)
+					local hum = char:FindFirstChildWhichIsA("Humanoid")
+					if hum then
+						hum.Health = 0
+					end
+
+					-- 3. Đợi màn hình chết hiện rồi mới bắn DeathHint
+					local hints, colour = ResolveReboundDeathHints(ReboundDeathConfig)
+					if hints and #hints > 0 then
+						task.spawn(function()
+							local mainUI = PlayerGui:FindFirstChild("MainUI")
+							local deathGui = mainUI and mainUI:FindFirstChild("Death")
+							if deathGui and not deathGui.Visible then
+								deathGui:GetPropertyChangedSignal("Visible"):Wait()
+							end
+
+							local remotesFolder = ReplicatedStorage:FindFirstChild("RemotesFolder") or ReplicatedStorage:FindFirstChild("Bricks")
+							if remotesFolder and remotesFolder:FindFirstChild("DeathHint") and firesignal then
+								pcall(function()
+									firesignal(remotesFolder.DeathHint.OnClientEvent, hints, colour)
+								end)
+							end
+						end)
+					end
 				end
 
 				task.wait(0.5)
