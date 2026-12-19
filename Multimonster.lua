@@ -814,15 +814,21 @@ local entity = Spawner:Create({
 		Break = true,
 	},
 	Death = {
-		Type = "Curious",
-		Hints = {
-			"You fell victim to Multimonster...",
-			"It travels at terrifying speeds across multiple rooms...",
-			"Listen closely for its loud approach and hide immediately...",
-			"Do not let it catch you in its line of sight!...",
-		},
-		Cause = "Multimonster",
-	},
+    Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
+    AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious
+    CounterKey = "", -- Rỗng thì tự lấy Entity.Name để đếm riêng
+    Limit = nil, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
+    Hints = {"You Died To Multimonster.", "Run.", "And.", "Hide If You Can."},
+    GuidingHints = {
+        [1] = {"You died because of Multimonster.", "Multimonster is extremely fast and darts back and forth continuously.", "Hide whenever possible and avoid letting the entity see you."},
+        [2] = {"You died to Multimonster again.", "Remember to hide when you hear breathing, and stay out of the entity's line of sight.", "Remember this well."},
+    },
+    CuriousHints = {
+        [1] = {"Oh, did you die because of a Multimonster?", "Run fast and hide if you can.", "Just That."},
+        [2] = {"Oh, you died to a Multimonster again.", "Are you a very slow runner?", "Hide, if you can remember to do so."},
+    },
+    Cause = "Template"
+		}
 })
 
 if not entity then return end
