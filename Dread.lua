@@ -92,6 +92,111 @@ local function IsHoldingCrucifix(player)
 	return false
 end
 
+local DreadDeathConfig = {
+	Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
+	AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious (bị liệt nếu Type ~= "Auto")
+	CounterKey = "Dread",
+	Limit = nil, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
+	Hints = {
+		"You died to Dread...",
+		"Its presence is summoned when the clock hits 12...",
+		"Do not observe it! You may lose your sanity!",
+	},
+	GuidingHints = {
+		[1] = {
+			"You died to Dread...",
+			"Its presence is summoned when the clock hits 12...",
+			"Do not observe it! You may lose your sanity!",
+		},
+		[2] = {
+			"Dread drew your gaze again.",
+			"Break line of sight or hide inside a wardrobe before the timer fills.",
+			"Keep moving between rooms so the clock resets.",
+		},
+	},
+	CuriousHints = {
+		[1] = {
+			"Dread registered sustained visual contact.",
+			"Remaining in its sightline advances its judgment.",
+			"Try breaking view or hiding sooner next time.",
+		},
+		[2] = {
+			"The same outcome occurred with Dread.",
+			"Watch both distance and cover before it locks on.",
+			"Adjust your timing when lingering in a room.",
+		},
+	},
+	Cause = "Dread",
+}
+
+local DreadDeathTypes = {
+	Yellow = { "yellow", "curious" },
+	Blue = { "blue", "guiding" },
+}
+
+local function GetDreadFloorName()
+	local repStorage = game:GetService("ReplicatedStorage")
+	local gameData = repStorage:FindFirstChild("GameData")
+	local floorObj = gameData and gameData:FindFirstChild("Floor")
+	return floorObj and tostring(floorObj.Value) or ""
+end
+
+local function ResolveDreadDeathHints(deathCfg)
+	env.DreadDeathCounts = env.DreadDeathCounts or {}
+
+	local cfgType = string.lower(tostring((deathCfg and deathCfg.Type) or "Auto"))
+	local isAutoType = (cfgType == "auto" or cfgType == "")
+	local autoFloorActive = isAutoType and (deathCfg.AutoFloorByGuiding == true)
+
+	local floorLower = string.lower(GetDreadFloorName())
+	local isGuidingFloor = (floorLower == "hotel" or floorLower == "mines")
+
+	local style = "Guiding"
+	if autoFloorActive then
+		style = isGuidingFloor and "Guiding" or "Curious"
+	elseif table.find(DreadDeathTypes.Yellow, cfgType) then
+		style = "Curious"
+	elseif table.find(DreadDeathTypes.Blue, cfgType) then
+		style = "Guiding"
+	else
+		style = "Guiding"
+	end
+
+	local counterKey = (typeof(deathCfg.CounterKey) == "string" and deathCfg.CounterKey ~= "")
+		and deathCfg.CounterKey
+		or "Dread"
+
+	local rawCount = (env.DreadDeathCounts[counterKey] or 0) + 1
+	env.DreadDeathCounts[counterKey] = rawCount
+
+	local limitNum = tonumber(deathCfg.Limit)
+	local effectiveCount = rawCount
+	if limitNum and limitNum > 0 then
+		local wholeLimit = math.floor(limitNum)
+		if wholeLimit > 0 then
+			effectiveCount = ((rawCount - 1) % wholeLimit) + 1
+		end
+	end
+
+	local pool = (style == "Curious")
+		and (deathCfg.CuriousHints or deathCfg.Hints)
+		or (deathCfg.GuidingHints or deathCfg.Hints)
+
+	local hints = nil
+	if typeof(pool) == "table" and #pool > 0 then
+		if pool[effectiveCount] ~= nil then
+			hints = pool[effectiveCount]
+		elseif typeof(pool[1]) == "table" then
+			hints = pool[math.min(effectiveCount, #pool)]
+		else
+			hints = pool
+		end
+	end
+
+	local colour = (style == "Curious") and "Yellow" or "Blue"
+	return hints, colour
+end
+
 local function spawnDreadFull()
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
 	local latestRoom = ReplicatedStorage:WaitForChild("GameData"):WaitForChild("LatestRoom")
@@ -401,18 +506,16 @@ local function spawnDreadFull()
 					if fn then fn() end
 				end)
 
-				pcall(function()
-					ReplicatedStorage.GameStats["Player_" .. player.Name].Total.DeathCause.Value = "Dread"
+								pcall(function()
+					local cause = (DreadDeathConfig.Cause and DreadDeathConfig.Cause ~= "") and DreadDeathConfig.Cause or "Dread"
+					ReplicatedStorage.GameStats["Player_" .. player.Name].Total.DeathCause.Value = cause
 				end)
 
+				local hints, colour = ResolveDreadDeathHints(DreadDeathConfig)
 				local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
-				if remoteFolder and remoteFolder:FindFirstChild("DeathHint") then
+				if hints and #hints > 0 and remoteFolder and remoteFolder:FindFirstChild("DeathHint") and firesignal then
 					pcall(function()
-						firesignal(remoteFolder.DeathHint.OnClientEvent, {
-							"You died to Dread...",
-							"Its presence is summoned when the clock hits 12...",
-							"Do not observe it! You may lose your sanity!"
-						}, "Blue")
+						firesignal(remoteFolder.DeathHint.OnClientEvent, hints, colour)
 					end)
 				end
 
@@ -445,9 +548,9 @@ local function spawnDreadFull()
 				local achievementGiver = loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Custom%20Achievements/Source.lua"))()
 				if achievementGiver then
 					achievementGiver({
-						Title = "",
-						Desc = "",
-						Reason = "Survive Dread",
+						Title = "Insanity.",
+						Desc = "Don't Look At It...",
+						Reason = "Survive Dread.",
 						Image = "rbxassetid://16783195303"
 					})
 				end
