@@ -64,6 +64,79 @@ local function IsHoldingCrucifix()
 	return false
 end
 
+local env = (getgenv and getgenv()) or _G
+env.A90DeathCount = env.A90DeathCount or 0
+
+local A90DeathHints = {
+	Guiding = {
+		[1] = {
+			"You died to A-90...",
+			"When the red warning flashes, stop moving and stop turning immediately.",
+			"Wait until it disappears before continuing."
+		},
+		[2] = {
+			"A-90 caught you again.",
+			"Even a small camera or movement input right on cue can cost you.",
+			"Freeze completely and stay patient."
+		},
+		fallback = {
+			"A-90 punishes any motion the instant it appears.",
+			"Hold still, take your hands off movement keys, and let it pass."
+		}
+	},
+	Curious = {
+		[1] = {
+			"A-90 recorded a fatal response to your input.",
+			"Sudden motion during its appearance triggers the strike.",
+			"Hold still next time to observe the difference."
+		},
+		[2] = {
+			"The same outcome occurred with A-90.",
+			"Check whether residual movement or camera drift remained.",
+			"Pause all inputs until the screen clears."
+		},
+		fallback = {
+			"Repeated encounters with A-90 follow the same rule.",
+			"Zero out movement immediately when the cue starts."
+		}
+	}
+}
+
+local function GetCurrentFloorLower()
+	local ReSt = game:GetService("ReplicatedStorage")
+	local gameData = ReSt:FindFirstChild("GameData")
+	local floorObj = gameData and gameData:FindFirstChild("Floor")
+	return floorObj and tostring(floorObj.Value):lower() or ""
+end
+
+local function ShowA90DeathScreen()
+	env.A90DeathCount = (env.A90DeathCount or 0) + 1
+	local deathNum = env.A90DeathCount
+
+	local floorName = GetCurrentFloorLower()
+	local isGuidingFloor = (floorName == "hotel" or floorName == "mines")
+	local hintColor = isGuidingFloor and "Blue" or "Yellow"
+	local pool = isGuidingFloor and A90DeathHints.Guiding or A90DeathHints.Curious
+	local hints = pool[deathNum] or pool.fallback
+
+	task.spawn(function()
+		local deathGui = playerGui:FindFirstChild("MainUI")
+			and playerGui.MainUI:FindFirstChild("Death")
+		if deathGui and not deathGui.Visible then
+			deathGui:GetPropertyChangedSignal("Visible"):Wait()
+		end
+
+		local ReSt = game:GetService("ReplicatedStorage")
+		local remotes = ReSt:FindFirstChild("RemotesFolder") or ReSt:FindFirstChild("Bricks")
+		local deathHint = remotes and remotes:FindFirstChild("DeathHint")
+		if deathHint and firesignal then
+			pcall(function()
+				firesignal(deathHint.OnClientEvent, hints, hintColor)
+			end)
+		end
+	end)
+end
+
 local angy = createImageLabel(screenGui, "128097037283645", UDim2.new(0, 400, 0, 400), UDim2.new(0.5, 0, 0.5, 0))
 angy.ImageTransparency = 1
 angy.ImageColor3 = Color3.new(1, 0, 0)
@@ -127,12 +200,22 @@ spawn(function()
 				task.wait(1)
 				angy.Size = UDim2.new(0, 500, 0, 500)
 
-				-- Kiểm tra lại lần nữa trước khi trừ máu cho chắc
-				local damageAmount = IsHoldingCrucifix() and 0 or 70
-				local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-				if hum and damageAmount > 0 then
-					hum:TakeDamage(damageAmount)
-				end
+		local damageAmount = IsHoldingCrucifix() and 0 or 70
+local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+if hum and damageAmount > 0 then
+	local diedConn
+	diedConn = hum.Died:Once(function()
+		ShowA90DeathScreen()
+	end)
+
+	hum:TakeDamage(damageAmount)
+
+	task.delay(2, function()
+		if diedConn and diedConn.Connected then
+			diedConn:Disconnect()
+		end
+	end)
+end
 
 				local TweenService = game:GetService("TweenService")
 				local timeInfo = TweenInfo.new(5)
