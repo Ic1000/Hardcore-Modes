@@ -111,13 +111,40 @@ local ceaseConfig = {
 		Type = "Guiding",
 		Resist = false,
 	},
-	Death = {
-		Type = "Guiding",
+		Death = {
+		Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
+		AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious (bị liệt nếu Type ~= "Auto")
+		CounterKey = "Cease",
+		Limit = nil, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
 		Hints = {
 			"You just died to Cease...",
 			"It sees through movement and can see anyone through a wardrobe.",
 			"Maybe don't hide?",
 			"I hope to see you here again.",
+		},
+		GuidingHints = {
+			[1] = {
+				"You just died to Cease...",
+				"It sees through movement and can see anyone through a wardrobe.",
+				"Stop moving completely as it passes—do not hide.",
+			},
+			[2] = {
+				"Cease caught you again.",
+				"Keep your hands off movement keys until the room clears.",
+				"Hiding won't protect you if you're still moving.",
+			},
+		},
+		CuriousHints = {
+			[1] = {
+				"Cease recorded movement within its range.",
+				"Wardrobes do not block its detection while you move.",
+				"Remain completely still next time to observe.",
+			},
+			[2] = {
+				"The same outcome occurred with Cease.",
+				"Any slight movement or hiding shuffle triggers it.",
+				"Pause all movement until it passes.",
+			},
 		},
 		Cause = "Cease",
 	},
@@ -248,38 +275,70 @@ local function hasEquipped(name: string): (boolean, Tool?)
 	return false, nil
 end
 
-local function triggerDeathHintsAndCause(hints: { string }, deathType: string, cause: string)
-	if #hints > 0 then
+local function getCurrentFloorName(): string
+	local floorObj = gameData and gameData:FindFirstChild("Floor")
+	return floorObj and tostring(floorObj.Value) or ""
+end
+
+local function triggerDeathHintsAndCause(deathCfg: any)
+	env.CeaseDeathCounts = env.CeaseDeathCounts or {}
+
+	local cfgType = string.lower(tostring((deathCfg and deathCfg.Type) or "Auto"))
+	local isAutoType = (cfgType == "auto" or cfgType == "")
+	local autoFloorActive = isAutoType and (deathCfg.AutoFloorByGuiding == true)
+
+	local floorLower = string.lower(getCurrentFloorName())
+	local isGuidingFloor = (floorLower == "hotel" or floorLower == "mines")
+
+	local style = "Guiding"
+	if autoFloorActive then
+		style = isGuidingFloor and "Guiding" or "Curious"
+	elseif table.find(deathTypes.Yellow, cfgType) then
+		style = "Curious"
+	elseif table.find(deathTypes.Blue, cfgType) then
+		style = "Guiding"
+	else
+		style = "Guiding"
+	end
+
+	local counterKey = (typeof(deathCfg.CounterKey) == "string" and deathCfg.CounterKey ~= "")
+		and deathCfg.CounterKey
+		or (ceaseConfig.Name ~= "" and ceaseConfig.Name or "Cease")
+
+	local rawCount = (env.CeaseDeathCounts[counterKey] or 0) + 1
+	env.CeaseDeathCounts[counterKey] = rawCount
+
+	local limitNum = tonumber(deathCfg.Limit)
+	local effectiveCount = rawCount
+	if limitNum and limitNum > 0 then
+		local wholeLimit = math.floor(limitNum)
+		if wholeLimit > 0 then
+			effectiveCount = ((rawCount - 1) % wholeLimit) + 1
+		end
+	end
+
+	local pool = (style == "Curious")
+		and (deathCfg.CuriousHints or deathCfg.Hints)
+		or (deathCfg.GuidingHints or deathCfg.Hints)
+
+	local hints = nil
+	if typeof(pool) == "table" and #pool > 0 then
+		if pool[effectiveCount] ~= nil then
+			hints = pool[effectiveCount]
+		elseif typeof(pool[1]) == "table" then
+			hints = pool[math.min(effectiveCount, #pool)]
+		else
+			hints = pool
+		end
+	end
+
+	local colour = (style == "Curious") and "Yellow" or "Blue"
+
+	if hints and #hints > 0 then
 		task.spawn(function()
 			local deathGui = playerGui:FindFirstChild("MainUI") and playerGui.MainUI:FindFirstChild("Death")
-			if deathGui then
+			if deathGui and not deathGui.Visible then
 				deathGui:GetPropertyChangedSignal("Visible"):Wait()
-			end
-
-			local colour
-			for name, values in next, deathTypes do
-				if table.find(values, string.lower(deathType)) then
-					colour = name
-					break
-				end
-			end
-			if not colour then
-				local musicFolder = playerGui:FindFirstChild("MainUI")
-					and playerGui.MainUI:FindFirstChild("Initiator")
-					and playerGui.MainUI.Initiator:FindFirstChild("Main_Game")
-					and playerGui.MainUI.Initiator.Main_Game:FindFirstChild("Health")
-					and playerGui.MainUI.Initiator.Main_Game.Health:FindFirstChild("Music")
-				if musicFolder then
-					for _, c in ipairs(musicFolder:GetChildren()) do
-						if string.lower(c.Name) == string.lower(deathType) then
-							colour = c.Name
-							break
-						end
-					end
-				end
-			end
-			if not colour then
-				colour = "Blue"
 			end
 
 			if firesignal and remotesFolder:FindFirstChild("DeathHint") then
@@ -290,6 +349,7 @@ local function triggerDeathHintsAndCause(hints: { string }, deathType: string, c
 		end)
 	end
 
+	local cause = deathCfg and deathCfg.Cause
 	if typeof(cause) == "string" and cause ~= "" then
 		pcall(function()
 			local pStats = gameStats:FindFirstChild("Player_" .. localPlayer.Name)
@@ -830,11 +890,7 @@ applyCeaseFreeze(startRoom)
 							humanoid.Health = 0
 						end
 
-						triggerDeathHintsAndCause(
-							ceaseConfig.Death.Hints,
-							ceaseConfig.Death.Type,
-							ceaseConfig.Death.Cause
-						)
+						triggerDeathHintsAndCause(ceaseConfig.Death)						
 						break
 					end
 				end
@@ -914,5 +970,6 @@ if room then
 		task.wait(2)
 		Debris:AddItem(ceaseModel, 1)
 	end
+end
 
 spawnCease()
