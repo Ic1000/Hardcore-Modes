@@ -9,15 +9,32 @@ local CurrentRooms = Workspace:WaitForChild("CurrentRooms")
 local GameData = ReplicatedStorage:FindFirstChild("GameData")
 local LatestRoom = GameData and GameData:FindFirstChild("LatestRoom")
 
----====== Load spawner ======---
-
 local spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Entity%20Spawner/V2/Source.lua"))()
 
---- Modifier Support
-local speed = getgenv().FasterTrouble and 50 or 25
+local speed = (getgenv and getgenv().FasterTrouble) and 50 or 25
 if _G.SilenceAchievement == nil then
-_G.SilenceAchievement = false
+	_G.SilenceAchievement = false
 end
+
+local floorObj = GameData and GameData:FindFirstChild("Floor")
+local floorName = floorObj and tostring(floorObj.Value) or ""
+local deathType = (floorName == "Hotel" or floorName == "Mines") and "Blue" or "Yellow"
+
+local SilenceDeathHints = {
+	Blue = {
+		"You died to silence...",
+		"Hes Really Quiet So Be Careful To His Sound!",
+		"Hes Also Slow, So Hide Until You Dont Hear Him Anymore",
+		"Im Sure Youll Make it!"
+	},
+	Yellow = {
+		"Silence caught you without cover.",
+		"Its footsteps are faint, so rely on audio cues before moving.",
+		"Stay hidden until the sound fades completely."
+	}
+}
+
+local selectedHints = SilenceDeathHints[deathType] or SilenceDeathHints.Blue
 
 ---====== Achievement Helper ======---
 
@@ -294,16 +311,11 @@ local entity = spawner.Create({
 		Resist = false,
 		Break = true
 	},
-	Death = {
-		Type = "Guiding",
-		Hints = {
-			"You died to silence...",
-			"Hes Really Quiet So Be Careful To His Sound!",
-			"Hes Also Slow, So Hide Until You Dont Hear Him Anymore",
-			"Im Sure Youll Make it!"
-		},
+			Death = {
+		Type = deathType,
+		Hints = selectedHints,
 		Cause = "Silence"
-	}
+	}	
 })
 
 ---====== Debug entity ======---
@@ -328,9 +340,9 @@ entity:SetCallback("OnStartMoving", function()
 end)
 
 entity:SetCallback("OnDamagePlayer", function(newHealth)
-if newHealth == 0 then
+         if newHealth == 0 then
 	playerDied = true
-end
+    end
 end)
 
 entity:SetCallback("OnDespawned", function()
