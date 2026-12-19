@@ -98,6 +98,110 @@ local function GiveDeerGodAchievement()
 	end
 end
 
+local deerDeathConfig = {
+	Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
+	AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious (bị liệt nếu Type ~= "Auto")
+	CounterKey = "DeerGod",
+	Limit = nil, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
+	Hints = {
+		"Claim has seen you.",
+		"It will consume anyone on sight.",
+		"Do not look at it directly for too long!",
+	},
+	GuidingHints = {
+		[1] = {
+			"Claim has seen you.",
+			"It will consume anyone on sight.",
+			"Do not look at it directly for too long!",
+		},
+		[2] = {
+			"Deer God found you again.",
+			"Break line of sight or hide before its gaze locks on.",
+			"Keep moving only when it cannot see you.",
+		},
+	},
+	CuriousHints = {
+		[1] = {
+			"Deer God registered prolonged eye contact.",
+			"Remaining in its direct view escalates the encounter.",
+			"Try breaking sightlines sooner next time.",
+		},
+		[2] = {
+			"The same outcome occurred with Deer God.",
+			"Watch the angle between your camera and its hitbox.",
+			"Adjust your cover timing before it closes in.",
+		},
+	},
+	Cause = "DeerGod",
+}
+
+local deerDeathTypes = {
+	Yellow = { "yellow", "curious" },
+	Blue = { "blue", "guiding" },
+}
+
+local function GetDeerFloorName()
+	local gameData = ReplicatedStorage:FindFirstChild("GameData")
+	local floorObj = gameData and gameData:FindFirstChild("Floor")
+	return floorObj and tostring(floorObj.Value) or ""
+end
+
+local function ResolveDeerDeathHints(deathCfg)
+	env.DeerGodDeathCounts = env.DeerGodDeathCounts or {}
+
+	local cfgType = string.lower(tostring((deathCfg and deathCfg.Type) or "Auto"))
+	local isAutoType = (cfgType == "auto" or cfgType == "")
+	local autoFloorActive = isAutoType and (deathCfg.AutoFloorByGuiding == true)
+
+	local floorLower = string.lower(GetDeerFloorName())
+	local isGuidingFloor = (floorLower == "hotel" or floorLower == "mines")
+
+	local style = "Guiding"
+	if autoFloorActive then
+		style = isGuidingFloor and "Guiding" or "Curious"
+	elseif table.find(deerDeathTypes.Yellow, cfgType) then
+		style = "Curious"
+	elseif table.find(deerDeathTypes.Blue, cfgType) then
+		style = "Guiding"
+	else
+		style = "Guiding"
+	end
+
+	local counterKey = (typeof(deathCfg.CounterKey) == "string" and deathCfg.CounterKey ~= "")
+		and deathCfg.CounterKey
+		or "DeerGod"
+
+	local rawCount = (env.DeerGodDeathCounts[counterKey] or 0) + 1
+	env.DeerGodDeathCounts[counterKey] = rawCount
+
+	local limitNum = tonumber(deathCfg.Limit)
+	local effectiveCount = rawCount
+	if limitNum and limitNum > 0 then
+		local wholeLimit = math.floor(limitNum)
+		if wholeLimit > 0 then
+			effectiveCount = ((rawCount - 1) % wholeLimit) + 1
+		end
+	end
+
+	local pool = (style == "Curious")
+		and (deathCfg.CuriousHints or deathCfg.Hints)
+		or (deathCfg.GuidingHints or deathCfg.Hints)
+
+	local hints = nil
+	if typeof(pool) == "table" and #pool > 0 then
+		if pool[effectiveCount] ~= nil then
+			hints = pool[effectiveCount]
+		elseif typeof(pool[1]) == "table" then
+			hints = pool[math.min(effectiveCount, #pool)]
+		else
+			hints = pool
+		end
+	end
+
+	local colour = (style == "Curious") and "Yellow" or "Blue"
+	return hints, colour
+end
+
 -- Camera Shake Setup
 local CameraShaker = require(ReplicatedStorage.CameraShaker)
 local camara = Workspace.CurrentCamera
@@ -859,17 +963,16 @@ task.spawn(function()
 				end
 			end)
 
-			pcall(function()
-				local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
-				if remoteFolder and remoteFolder:FindFirstChild("DeathHint") then
-					firesignal(remoteFolder.DeathHint.OnClientEvent, {
-						"Claim has seen you.",
-						"It will consume anyone on sight.",
-						"Do not look at it directly for too long!"
-					}, "Blue")
-				end
-			end)
-
+						local hints, colour = ResolveDeerDeathHints(deerDeathConfig)
+			if hints and #hints > 0 then
+				pcall(function()
+					local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
+					if remoteFolder and remoteFolder:FindFirstChild("DeathHint") and firesignal then
+						firesignal(remoteFolder.DeathHint.OnClientEvent, hints, colour)
+					end
+				end)
+			end
+			
 			local statsFolder = game.ReplicatedStorage:WaitForChild("GameStats", 5)
 
 			if statsFolder then
@@ -880,14 +983,9 @@ task.spawn(function()
 
 					if deathCause then
 						deathCause.Value = "DeerGod"
-						print("[Stats] Success: DeerGod")
-					else
-						warn("[Stats] Error Cause!")
 					end
 				end
-			else
-				warn("[Stats] Error cant find GameStats in ReplicatedStorage!")
-			end
+			end			
 
 			task.wait(0.2)
 			local curHum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -897,7 +995,6 @@ task.spawn(function()
 			task.wait(3)
 			done = true
 		end
-	end
 end)
 
 -- Map Tracking Logic (Đi từ phòng lùi sâu nhất phía sau lên phòng hiện tại và phòng kế tiếp)
