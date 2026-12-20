@@ -645,9 +645,6 @@ local function ApplyPreloadedScreamToModel(targetModel)
 			pcall(function()
 				desc.SoundId = customScream.SoundId
 				desc.Volume = math.max(desc.Volume, 3)
-				if not desc.IsLoaded then
-					ContentProvider:PreloadAsync({ desc })
-				end
 			end)
 		end
 	end
@@ -840,6 +837,7 @@ entity:SetCallback("OnCrucified", function()
 	isCrucifixed = true
 	CleanupMultimonsterSounds(activeSpawnedModel)
 	local womp = entity.Model or Workspace:FindFirstChild("multimonster")
+		activeSpawnedModel = nil
 
 	if womp then
 		pcall(function()
@@ -858,7 +856,7 @@ entity:SetCallback("OnSpawned", function()
 	activeSpawnedModel = entity.Model or Workspace:WaitForChild("multimonster", 5)
 
 	local part = activeSpawnedModel
-	if not part then return end
+	if not part then return end	
 
 	ApplyPreloadedScreamToModel(part)
 	
@@ -866,7 +864,15 @@ entity:SetCallback("OnSpawned", function()
 		customScream:Play()
 	end
 
-	part.DescendantAdded:Connect(function(desc)
+		local object = part:WaitForChild("RushNew", 5)
+	if not object then return end
+
+	local screamConn
+	screamConn = part.DescendantAdded:Connect(function(desc)
+		if isCrucifixed or not part or not part.Parent then
+			if screamConn then screamConn:Disconnect() screamConn = nil end
+			return
+		end
 		if desc:IsA("Sound") and SCREAM_SOUND_NAMES[desc.Name] and customScream and customScream.SoundId ~= "" then
 			pcall(function()
 				desc.SoundId = customScream.SoundId
@@ -874,9 +880,9 @@ entity:SetCallback("OnSpawned", function()
 			end)
 		end
 	end)
-
-	local object = part:WaitForChild("RushNew", 5)
-	if not object then return end
+	part.Destroying:Once(function()
+		if screamConn then screamConn:Disconnect() screamConn = nil end
+	end)
 	
 	if not isRemake then
     attachFlingHitbox(part)
@@ -977,24 +983,24 @@ entity:SetCallback("OnKillPlayer", function()
 
 			if wompwomp:IsA("BasePart") then wompwomp.Anchored = true end
 
-			local renderConnection
-			renderConnection = RunService.RenderStepped:Connect(function()
-				if isCrucifixed or not isJumpscaring then
-					if renderConnection then renderConnection:Disconnect() end
-					return
-				end
-				local Camera = Workspace.CurrentCamera
-				if Camera then
-					if wompwomp:IsA("Model") then
-						wompwomp:PivotTo(Camera.CFrame * CFrame.new(0, -0.5, -6))
-					elseif wompwomp:IsA("BasePart") then
-						wompwomp.CFrame = Camera.CFrame * CFrame.new(0, -0.5, -6)
+							local renderConnection
+				renderConnection = RunService.RenderStepped:Connect(function()
+					if isCrucifixed or not isJumpscaring then
+						if renderConnection then renderConnection:Disconnect() end
+						return
 					end
-				end
-				if humanoid and humanoid.Health > 0 then
-					humanoid.WalkSpeed = 0
-				end
-			end)
+					local cam = Workspace.CurrentCamera
+					if cam then
+						if wompwomp:IsA("Model") then
+							wompwomp:PivotTo(cam.CFrame * CFrame.new(0, -0.5, -6))
+						elseif wompwomp:IsA("BasePart") then
+							wompwomp.CFrame = cam.CFrame * CFrame.new(0, -0.5, -6)
+						end
+					end
+					if humanoid and humanoid.Health > 0 then
+						humanoid.WalkSpeed = 0
+					end
+				end)
 
 			local scareSound = GetGitSound("https://github.com/thefigureblack/audios/blob/main/asixtyScareOmg.mp3?raw=true", "asixtyScareOmg")
 if scareSound then
@@ -1065,11 +1071,10 @@ end
 
 			fadeTween:Play()
 			fadeTween.Completed:Connect(SafeCleanup)
-			task.delay(2.5, SafeCleanup)
 
 			Debris:AddItem(screenGui, 4)
 			Debris:AddItem(colorCorrection, 3)
-			Debris:AddItem(scareSound, 3)
+			Debris:AddItem(scareSound, 6)
 
 			task.wait(1)
 			debounce = false
@@ -1087,6 +1092,7 @@ end)
 entity:SetCallback("OnDespawned", function()
 	print("multimonster has despawned")
 	CleanupMultimonsterSounds(activeSpawnedModel)
+		activeSpawnedModel = nil
 
 	if isCrucifixed then
 		return
