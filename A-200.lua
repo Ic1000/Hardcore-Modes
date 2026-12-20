@@ -17,6 +17,36 @@ local WIND_MAX_DISTANCE = 500
 local env = (getgenv and getgenv()) or _G
 
 local speed = (env.FasterTrouble and 1750) or 1500
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local function IsSeekActive()
+	if Workspace:FindFirstChild("SeekMoving")
+		or Workspace:FindFirstChild("SeekMovingNew")
+		or Workspace:FindFirstChild("SeekMovingNewClone")
+		or Workspace:FindFirstChild("Seek")
+		or Workspace:FindFirstChild("ScaryWall", true)
+	then
+		return true
+	end
+
+	local currentRooms = Workspace:FindFirstChild("CurrentRooms")
+	if currentRooms then
+		for _, room in ipairs(currentRooms:GetChildren()) do
+			if room:FindFirstChild("SeekFolder") or room:FindFirstChild("SeekMoving") then
+				return true
+			end
+		end
+	end
+
+	-- Tuỳ chọn: nếu bạn muốn chặn cả lúc đang vào chase phòng Seek (đổi/bỏ nếu không cần)
+	local gameData = ReplicatedStorage:FindFirstChild("GameData")
+	local latestRoom = gameData and gameData:FindFirstChild("LatestRoom")
+	if latestRoom and (latestRoom.Value == 49 or latestRoom.Value == 50 or latestRoom.Value == 99 or latestRoom.Value == 100) then
+		-- Chỉ bật nếu map của bạn coi các phòng này là Seek chase
+	end
+
+	return false
+end
 
 local isActive = false
 local rng = Random.new()
@@ -163,6 +193,23 @@ local entity = Spawner:Create({
 
 entity:SetCallback("OnSpawned", function()
 	isActive = true
+	
+		task.spawn(function()
+		while isActive do
+			if IsSeekActive() then
+				isActive = false
+				pcall(function()
+					local activeModel = Workspace:FindFirstChild(ENTITY_MODEL_NAME)
+					if activeModel then
+						activeModel:Destroy()
+					end
+				end)
+				break
+			end
+			task.wait(0.25)
+		end
+	end)
+	
 	task.spawn(function()
 		local entityModel = Workspace:WaitForChild(ENTITY_MODEL_NAME, 10)
 		local innerRig = entityModel and entityModel:FindFirstChild(ENTITY_MODEL_NAME)
@@ -223,5 +270,8 @@ entity:SetCallback("OnDespawned", function()
 	isActive = false
 end)
 ---====== Run Entity ======---
+if IsSeekActive() then
+	return
+end
 
 entity:Run(true)
