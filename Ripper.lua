@@ -20,7 +20,7 @@ local GameStats = ReplicatedStorage:WaitForChild("GameStats")
 
 local SPAWNER_ROOT = "https://github.com/RegularVynixu/DOORS-Entity-Spawner-V2/raw/main"
 local ENTITY_ASSET_URL = "https://github.com/eoyoustme/Hardcore/blob/main/RipperMoving.rbxm?raw=true"
-local RED_COLOR = Color3.fromRGB(255, 25, 25)
+local RIPPER_LIGHT_COLOR = Color3.new(1, 0, 0.133333)
 local BASE_SPEED = (getgenv and getgenv().FasterTrouble) and 162.5 or 130
 
 local RipperDeathConfig = {
@@ -552,62 +552,29 @@ local function TriggerEarthquake()
 	end)
 end
 
-local function FlashRoomRed(targetRoom, holdSeconds, fadeSeconds)
-	if not targetRoom or not targetRoom.Parent then return end
+-- Cơ chế làm đỏ phòng lấy từ file kia (tween mọi Light + LightFixture cha sang Color3.new(1, 0, 0.133333))
+local function ApplyRipperRoomRedTint(delaySeconds, durationSeconds)
+	local waitTime = delaySeconds or 1.5
+	local tweenInfo = TweenInfo.new(durationSeconds or 3)
+	local goal = { Color = RIPPER_LIGHT_COLOR }
 
-	local holdTime = holdSeconds or 3
-	local fadeTime = fadeSeconds or 0.8
-	local toRedInfo = TweenInfo.new(0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
-	local toNormalInfo = TweenInfo.new(fadeTime, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-
-	local savedLights = {}
-	local savedNeons = {}
-
-	for _, obj in ipairs(targetRoom:GetDescendants()) do
-		if obj:IsA("Light") then
-			savedLights[obj] = obj.Color
-			pcall(function()
-				TweenService:Create(obj, toRedInfo, { Color = RED_COLOR }):Play()
-			end)
-		elseif obj:IsA("BasePart") and obj.Material == Enum.Material.Neon and obj.Name ~= "Skybox" then
-			savedNeons[obj] = obj.Color
-			pcall(function()
-				TweenService:Create(obj, toRedInfo, { Color = RED_COLOR }):Play()
-			end)
+	task.spawn(function()
+		if waitTime > 0 then
+			task.wait(waitTime)
 		end
-	end
+		if isBanished then return end
 
-	local origAmbient = nil
-	pcall(function()
-		origAmbient = targetRoom:GetAttribute("Ambient")
-		if origAmbient ~= nil then
-			targetRoom:SetAttribute("Ambient", RED_COLOR)
-		end
-	end)
-
-	task.delay(holdTime, function()
-		if not targetRoom or not targetRoom.Parent then return end
-
-		for lightObj, origColor in pairs(savedLights) do
-			if lightObj and lightObj.Parent then
+		for _, desc in pairs(CurrentRooms:GetDescendants()) do
+			if desc:IsA("Light") then
 				pcall(function()
-					TweenService:Create(lightObj, toNormalInfo, { Color = origColor }):Play()
+					TweenService:Create(desc, tweenInfo, goal):Play()
 				end)
+				if desc.Parent and desc.Parent.Name == "LightFixture" then
+					pcall(function()
+						TweenService:Create(desc.Parent, tweenInfo, goal):Play()
+					end)
+				end
 			end
-		end
-
-		for neonPart, origColor in pairs(savedNeons) do
-			if neonPart and neonPart.Parent then
-				pcall(function()
-					TweenService:Create(neonPart, toNormalInfo, { Color = origColor }):Play()
-				end)
-			end
-		end
-
-		if origAmbient ~= nil then
-			pcall(function()
-				targetRoom:SetAttribute("Ambient", origAmbient)
-			end)
 		end
 	end)
 end
@@ -1600,7 +1567,7 @@ TriggerJumpscareSequence = function(targetModel, targetPart)
 		sound.Parent = SoundService
 		sound:Play()
 
-				pcall(function()
+		pcall(function()
 			local cause = (RipperDeathConfig.Cause and RipperDeathConfig.Cause ~= "")
 				and RipperDeathConfig.Cause
 				or "Ripper"
@@ -1826,67 +1793,67 @@ do
 	end
 
 	local BREAKING_SOUND_URLS = {
-	{ "https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie" },
-	{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/Ripper%20bresking%20stuff%202.mp3", "kdjjccj" },
-	{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/RipperBreakingstuff3.mp3", "jckdkxjchjjdj" },
-}
+		{ "https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie" },
+		{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/Ripper%20bresking%20stuff%202.mp3", "kdjjccj" },
+		{ "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/RipperBreakingstuff3.mp3", "jckdkxjchjjdj" },
+	}
 
--- Tải sẵn SoundId từ GitHub 1 lần để lúc va chạm phát ngay, không bị giật lag tải file
-local cachedGitSoundIds = {}
-for i, entry in ipairs(BREAKING_SOUND_URLS) do
-	local ok, snd = pcall(function()
-		return GetGitSound(entry[1], entry[2])
-	end)
-	if ok and snd and snd.SoundId ~= "" then
-		cachedGitSoundIds[i] = snd.SoundId
-		snd:Destroy()
-	end
-end
-
-local function playFlingSound(position)
-	local holder = Instance.new("Part")
-	holder.Name = "FlingSoundPart"
-	holder.Size = Vector3.new(0.2, 0.2, 0.2)
-	holder.Transparency = 1
-	holder.Anchored = true
-	holder.CanCollide = false
-	holder.CanTouch = false
-	holder.CanQuery = false
-	holder.CastShadow = false
-	holder.Position = position
-	holder.Parent = Workspace
-
-	-- 1. Âm thanh rbx (FLING_SOUNDS)
-	local data = FLING_SOUNDS[math.random(1, #FLING_SOUNDS)]
-	local rbxSound = Instance.new("Sound")
-	rbxSound.Name = "RbxFlingSound"
-	rbxSound.SoundId = "rbxassetid://" .. data.id
-	rbxSound.PlaybackSpeed = data.speed
-	pcall(function() rbxSound.Pitch = data.pitch end)
-	rbxSound.TimePosition = 0.017
-	rbxSound.Volume = 2
-	rbxSound.RollOffMaxDistance = 100
-	rbxSound.Parent = holder
-	rbxSound:Play()
-
-	-- 2. Âm thanh GitHub phát chung trên cùng holder
-	if #cachedGitSoundIds > 0 then
-		local gitSound = Instance.new("Sound")
-		gitSound.Name = "GitBreakingSound"
-		gitSound.SoundId = cachedGitSoundIds[math.random(1, #cachedGitSoundIds)]
-		gitSound.PlaybackSpeed = 1
-		gitSound.Volume = 4
-		gitSound.RollOffMaxDistance = 130
-		gitSound.Parent = holder
-		gitSound:Play()
-	end
-
-	task.delay(8, function()
-		if holder and holder.Parent then
-			holder:Destroy()
+	-- Tải sẵn SoundId từ GitHub 1 lần để lúc va chạm phát ngay, không bị giật lag tải file
+	local cachedGitSoundIds = {}
+	for i, entry in ipairs(BREAKING_SOUND_URLS) do
+		local ok, snd = pcall(function()
+			return GetGitSound(entry[1], entry[2])
+		end)
+		if ok and snd and snd.SoundId ~= "" then
+			cachedGitSoundIds[i] = snd.SoundId
+			snd:Destroy()
 		end
-	end)
-end
+	end
+
+	local function playFlingSound(position)
+		local holder = Instance.new("Part")
+		holder.Name = "FlingSoundPart"
+		holder.Size = Vector3.new(0.2, 0.2, 0.2)
+		holder.Transparency = 1
+		holder.Anchored = true
+		holder.CanCollide = false
+		holder.CanTouch = false
+		holder.CanQuery = false
+		holder.CastShadow = false
+		holder.Position = position
+		holder.Parent = Workspace
+
+		-- 1. Âm thanh rbx (FLING_SOUNDS)
+		local data = FLING_SOUNDS[math.random(1, #FLING_SOUNDS)]
+		local rbxSound = Instance.new("Sound")
+		rbxSound.Name = "RbxFlingSound"
+		rbxSound.SoundId = "rbxassetid://" .. data.id
+		rbxSound.PlaybackSpeed = data.speed
+		pcall(function() rbxSound.Pitch = data.pitch end)
+		rbxSound.TimePosition = 0.017
+		rbxSound.Volume = 2
+		rbxSound.RollOffMaxDistance = 100
+		rbxSound.Parent = holder
+		rbxSound:Play()
+
+		-- 2. Âm thanh GitHub phát chung trên cùng holder
+		if #cachedGitSoundIds > 0 then
+			local gitSound = Instance.new("Sound")
+			gitSound.Name = "GitBreakingSound"
+			gitSound.SoundId = cachedGitSoundIds[math.random(1, #cachedGitSoundIds)]
+			gitSound.PlaybackSpeed = 1
+			gitSound.Volume = 4
+			gitSound.RollOffMaxDistance = 130
+			gitSound.Parent = holder
+			gitSound:Play()
+		end
+
+		task.delay(8, function()
+			if holder and holder.Parent then
+				holder:Destroy()
+			end
+		end)
+	end
 
 	local function isFlung(model)
 		if flungModels[model] then return true end
@@ -2083,7 +2050,7 @@ local function StartRipperStandalone()
 	entityModel.Parent = Workspace
 
 	local curRoom = CurrentRooms:FindFirstChild(tostring(LatestRoom.Value)) or startRoom
-	FlashRoomRed(curRoom, 3, 0.8)
+	ApplyRipperRoomRedTint(1.5, 3)
 	TriggerEarthquake()
 
 	if RIPPER_CONFIG.Lights.Flicker.Enabled and curRoom then
@@ -2113,14 +2080,14 @@ local function StartRipperStandalone()
 
 	local ripe = entityModel:FindFirstChild("Ripe") or primaryPart
 
-		if not isRemake then
+	if not isRemake then
 		attachFlingHitbox(entityModel)
 	end
 
 	local roomChangedConn = CurrentRooms.ChildAdded:Connect(function(newRoom)
 		task.wait(0.1)
 		if entityModel and entityModel.Parent and not isJumpscaring and not isBanished then
-			FlashRoomRed(newRoom, 3, 0.8)
+			ApplyRipperRoomRedTint(1.5, 3)
 			if RIPPER_CONFIG.Lights.Shatter then
 				pcall(function()
 					require(ReplicatedStorage.ModulesClient.Module_Events).shatter(newRoom)
