@@ -749,7 +749,7 @@ local function CrucifixEntity(entityPart, rootModel, stopMoveFn)
 	if not resist then ReleaseReboundLock() end
 end
 
--- ====== MOVEMENT & JUMPSCARE LOGIC ======
+-- ====== MOVEMENT & JUMPSCARE LOGIC (FIXED BLUE ROOM MOVEMENT) ======
 local function MoveRebound(isFinalRebound)
 	if isBanished or isAbortedByEvent then return false end
 	if IsSeekOrBossRoomActive() then
@@ -773,6 +773,11 @@ local function MoveRebound(isFinalRebound)
 	if not entity then
 		s:Destroy()
 		return false
+	end
+
+	if entity:IsA("BasePart") then
+		entity.Anchored = true
+		entity.CanCollide = false
 	end
 
 	pcall(function()
@@ -799,12 +804,16 @@ local function MoveRebound(isFinalRebound)
 	reboundCount = reboundCount + 1
 	local directionType = (reboundCount % 2 == 1) and "ExitToEntrance" or "EntranceToExit"
 
+	-- Cơ chế spawn lấy từ script FIXED BLUE ROOM
 	if directionType == "ExitToEntrance" then
-		local targetRoom = gruh:FindFirstChild(latestRoomVal + 1) or gruh:FindFirstChild(latestRoomVal)
-		local spawnRef = targetRoom and (targetRoom:FindFirstChild("RoomExit") or targetRoom:FindFirstChild("RoomEntrance"))
-		if spawnRef then entity.CFrame = spawnRef.CFrame end
+		local targetRoom = gruh:FindFirstChild(tostring(latestRoomVal + 1)) or gruh:FindFirstChild(tostring(latestRoomVal))
+		if targetRoom and targetRoom:FindFirstChild("RoomExit") then
+			entity.CFrame = targetRoom.RoomExit.CFrame
+		elseif targetRoom and targetRoom:FindFirstChild("RoomEntrance") then
+			entity.CFrame = targetRoom.RoomEntrance.CFrame
+		end
 	else
-		local startRoom = gruh:FindFirstChild(1)
+		local startRoom = gruh:FindFirstChild("1")
 		if startRoom and startRoom:FindFirstChild("RoomEntrance") then
 			entity.CFrame = startRoom.RoomEntrance.CFrame
 		end
@@ -817,15 +826,15 @@ local function MoveRebound(isFinalRebound)
 			activeTween = nil
 		end
 	end
-	
+
 	local function IsPlayerAlive(char: Model?): boolean
-	if not char or not char.Parent then return false end
-	local hum = char:FindFirstChildWhichIsA("Humanoid")
-	if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then
-		return false
+		if not char or not char.Parent then return false end
+		local hum = char:FindFirstChildWhichIsA("Humanoid")
+		if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then
+			return false
+		end
+		return true
 	end
-	return true
-end
 
 	local killCheckConnection
 	local function CleanupCurrentEntity()
@@ -846,12 +855,16 @@ end
 		return false
 	end
 
-	task.wait(1.1)
+	task.wait(0.1)
+	task.wait(1.0)
 
 	if isAbortedByEvent or IsSeekOrBossRoomActive() then
 		AbortReboundForEvent()
 		return false
 	end
+
+	local val = 60
+	local killed = false
 
 	killCheckConnection = RunService.Heartbeat:Connect(function()
 		if isAbortedByEvent or IsSeekOrBossRoomActive() then
@@ -864,7 +877,7 @@ end
 			return
 		end
 
-				local char = LocalPlayer.Character
+		local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if not char or not hrp or not IsPlayerAlive(char) then return end
 
@@ -892,12 +905,13 @@ end
 			return
 		end
 
-		if dist <= 60 then
+		if dist <= val then
 			camShake:Start()
 			camShake:ShakeOnce(17, 6, 0.1, 1)
 		end
 
-		if not isJumpscaring and HasLineOfSightToCharacter(entity.Position, char, 50, s, entity) then
+		if not killed and not isJumpscaring and HasLineOfSightToCharacter(entity.Position, char, 50, s, entity) then
+			killed = true
 			isJumpscaring = true
 			if killCheckConnection then killCheckConnection:Disconnect() end
 
@@ -951,13 +965,12 @@ end
 				end
 			end)
 
-															task.spawn(function()
+			task.spawn(function()
 				TweenService:Create(Static, TweenInfo.new(0.5), { ImageTransparency = 0.8 }):Play()
 				TweenService:Create(ReboundImg, TweenInfo.new(0.5), { Size = JSSIZE.Size, Position = JSSIZE.Position }):Play()
 
 				task.wait(0.3)
 				if not isBanished and not isAbortedByEvent and IsPlayerAlive(char) and not IsCharacterHidden(char, hrp) then
-					-- 1. Ghi DeathCause
 					pcall(function()
 						local gameStats = ReplicatedStorage:FindFirstChild("GameStats")
 						local playerStat = gameStats and gameStats:FindFirstChild("Player_" .. LocalPlayer.Name)
@@ -969,13 +982,13 @@ end
 						end
 					end)
 
-					-- 2. Giết người chơi (nhưng KHÔNG gọi StopActiveTween / s:Destroy để Rebound tiếp tục chạy)
 					local hum = char:FindFirstChildWhichIsA("Humanoid")
 					if hum then
-						hum.Health = 0
+						task.defer(function()
+							if hum and hum.Parent then hum.Health = 0 end
+						end)
 					end
 
-					-- 3. Đợi màn hình chết hiện rồi mới bắn DeathHint
 					local hints, colour = ResolveReboundDeathHints(ReboundDeathConfig)
 					if hints and #hints > 0 then
 						task.spawn(function()
@@ -1006,15 +1019,17 @@ end
 		end
 	end)
 
-	local function MoveAlongCFrame(targetCF)
+	-- Cơ chế di chuyển lấy từ script FIXED BLUE ROOM (có guard dừng/hủy)
+	local function MoveAlongRoomAnchor(targetAnchor)
 		if isBanished or isAbortedByEvent or IsSeekOrBossRoomActive() or not entity or not entity.Parent then
 			if IsSeekOrBossRoomActive() then AbortReboundForEvent() end
 			return false
 		end
-		activeTween = TweenService:Create(entity, TweenInfo.new(speed, Enum.EasingStyle.Sine), { CFrame = targetCF })
+		activeTween = TweenService:Create(entity, TweenInfo.new(speed, Enum.EasingStyle.Sine), { CFrame = targetAnchor.CFrame })
 		activeTween:Play()
 		activeTween.Completed:Wait()
 		activeTween = nil
+
 		if isAbortedByEvent or IsSeekOrBossRoomActive() then
 			AbortReboundForEvent()
 			return false
@@ -1028,9 +1043,9 @@ end
 				if IsSeekOrBossRoomActive() then AbortReboundForEvent() end
 				return false
 			end
-			local room = gruh:FindFirstChild(i)
+			local room = gruh:FindFirstChild(tostring(i))
 			if room and room:FindFirstChild("RoomEntrance") then
-				if not MoveAlongCFrame(room.RoomEntrance.CFrame) then return false end
+				if not MoveAlongRoomAnchor(room.RoomEntrance) then return false end
 			end
 		end
 	else
@@ -1039,9 +1054,9 @@ end
 				if IsSeekOrBossRoomActive() then AbortReboundForEvent() end
 				return false
 			end
-			local room = gruh:FindFirstChild(i)
+			local room = gruh:FindFirstChild(tostring(i))
 			if room and room:FindFirstChild("RoomExit") then
-				if not MoveAlongCFrame(room.RoomExit.CFrame) then return false end
+				if not MoveAlongRoomAnchor(room.RoomExit) then return false end
 			end
 		end
 	end
@@ -1053,10 +1068,7 @@ end
 		entity.Anchored = false
 		entity.CanCollide = false
 	end
-	if s and s.Parent then
-		s:Destroy()
-	end
-	activeCleanupFn = nil
+	Debris:AddItem(s, 2)
 
 	if isFinalRebound then
 		completedFullCycleAndDestroyed = true
@@ -1084,8 +1096,8 @@ local function RunReboundSequence()
 	Warn.Contrast = 0.2
 
 	RegisterCleanup(function()
-	if Warn and Warn.Parent then Warn:Destroy() end
-end)
+		if Warn and Warn.Parent then Warn:Destroy() end
+	end)
 
 	TweenService:Create(Warn, TweenInfo.new(15), {
 		TintColor = Color3.fromRGB(255, 255, 255),
