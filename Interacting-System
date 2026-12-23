@@ -22,34 +22,11 @@ end
 
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
 local currentRooms = workspace:WaitForChild("CurrentRooms")
 local hasKeyHitbox = false
 local LatestRoom = game:GetService("ReplicatedStorage"):WaitForChild("GameData"):WaitForChild("LatestRoom")
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-
-local env = getgenv()
--- Đặt true nếu muốn bỏ qua kiểm tra WalkSpeed lúc mới chạy (vd: có boost không phải sprint)
-env.BypassSpeedCheat = env.BypassSpeedCheat or false
-
-local function InvalidSpeed(): boolean
-	if env.BypassSpeedCheat == true then
-		return false
-	end
-
-	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not hum then
-		return false
-	end
-
-	return hum.WalkSpeed > 16
-end
-
-if InvalidSpeed() then
-	warn("[DoorScript] Hủy chạy: WalkSpeed khởi đầu > 16")
-	return
-end
 
 local function SetupDoorNormal(obj)
 	if obj:GetAttribute("DoorNormalScanned") then
