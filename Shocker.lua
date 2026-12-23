@@ -709,10 +709,36 @@ local function Attack()
 	tween:Play()
 	tween.Completed:Wait()
 
+	local hpBefore = (humanoid and humanoid.Health) or 0
+	local willKill = DAMAGE >= hpBefore -- Đổi thành >= nếu muốn máu bằng damage cũng tính là chết
+	local deathScreenShown = false
+
+	local function TriggerDeathScreenOnce()
+		if deathScreenShown then return end
+		deathScreenShown = true
+		ShowShockerDeathScreen()
+	end
+
 	local diedConn
-diedConn = humanoid.Died:Once(function()
-	ShowShockerDeathScreen()
-end)
+	if willKill then
+		diedConn = humanoid.Died:Once(function()
+			TriggerDeathScreenOnce()
+		end)
+	end
+
+	humanoid:TakeDamage(DAMAGE)
+	scream:Play()
+
+	if willKill then
+		task.delay(0.15, function()
+			if humanoid and humanoid.Health <= 0 then
+				TriggerDeathScreenOnce()
+			end
+			if diedConn and diedConn.Connected then
+				diedConn:Disconnect()
+			end
+		end)
+	end
 
 humanoid:TakeDamage(DAMAGE)
 scream:Play()
