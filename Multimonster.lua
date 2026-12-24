@@ -824,7 +824,7 @@ local entity = Spawner:Create({
         [1] = {"Oh, did you die because of a Multimonster?", "Run fast and hide if you can.", "Just That."},
         [2] = {"Oh, you died to a Multimonster again.", "Are you a very slow runner?", "Hide, if you can remember to do so."},
     },
-    Cause = "Template"
+    Cause = "Multimonster"
 		}
 })
 
