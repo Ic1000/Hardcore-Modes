@@ -1,5 +1,6 @@
 -- ========================================================
 --     DEER GOD - FIXED CHASE + FASTER TROUBLE CHASE BOOST
+--     (Standalone: Full Flicker & Shatter All Rooms)
 -- ========================================================
 
 local Players = game:GetService("Players")
@@ -33,10 +34,10 @@ local crucifixFailed = false
 local lookDamageEnabled = true
 local damageEnabled = true
 local isChasingPlayer = false
-local hasEnteredChaseMode = false
 local currentTween = nil
-local nodeConnection = nil
 local chaseStepConnection = nil
+local roomLightConnections = {}
+local shatteredRooms = {}
 
 local Floor = ReplicatedStorage.GameData.Floor
 local isRetro = (Floor.Value == "Retro")
@@ -49,11 +50,189 @@ if isRetro then
 end
 
 local baseChaseSpeed = 16
-local fasterTroubleChaseMultiplier = 1.5 -- 1.25 = tăng 25% | đổi thành 1.5 nếu muốn tăng 50%
+local fasterTroubleChaseMultiplier = 1.5
 local chaseSpeed = isFasterTrouble and (baseChaseSpeed * fasterTroubleChaseMultiplier) or baseChaseSpeed
 
--- Tải Module CustomAchievements & Vynixu Spawner V2
-local spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Doors/Entity%20Spawner/V2/Source.lua"))()
+-- \\ Lighting / Flicker / Shatter Module (tách từ spawner) // --
+local PlayerGui = player:WaitForChild("PlayerGui")
+local mainGameModule = PlayerGui:WaitForChild("MainUI", 5)
+	and PlayerGui.MainUI:FindFirstChild("Initiator")
+	and PlayerGui.MainUI.Initiator:FindFirstChild("Main_Game")
+
+local Module_Events = nil
+pcall(function()
+	local modScript = ReplicatedStorage:FindFirstChild("ModulesClient")
+		and ReplicatedStorage.ModulesClient:FindFirstChild("Module_Events")
+	if modScript then
+		Module_Events = require(modScript)
+	end
+end)
+
+local Main_Game = {}
+pcall(function()
+	if mainGameModule then
+		Main_Game = require(mainGameModule)
+	end
+end)
+
+local AmbientStorage = {}
+
+local function GetRoomAmbient(room)
+	return room:GetAttribute("AmbientOriginal")
+		or room:GetAttribute("Ambient")
+		or Color3.fromRGB(67, 51, 56)
+end
+
+local function CacheRoomAmbient(room)
+	if room and room:IsA("Model") and not AmbientStorage[room] then
+		AmbientStorage[room] = GetRoomAmbient(room)
+	end
+end
+
+local function GetSortedRooms()
+	local rooms = Workspace.CurrentRooms:GetChildren()
+	table.sort(rooms, function(a, b)
+		local numA = tonumber(a.Name) or 0
+		local numB = tonumber(b.Name) or 0
+		return numA < numB
+	end)
+	return rooms
+end
+
+local function FlickerRoomLights(room, duration)
+	if not room or not room.Parent then return end
+	CacheRoomAmbient(room)
+	if Module_Events and type(Module_Events.flicker) == "function" then
+		pcall(Module_Events.flicker, room, duration or 69)
+	end
+end
+
+local function ShatterRoomLights(room)
+	if not room or not room.Parent or shatteredRooms[room] then return end
+	shatteredRooms[room] = true
+	CacheRoomAmbient(room)
+
+	if Module_Events and type(Module_Events.shatter) == "function" then
+		pcall(Module_Events.shatter, room)
+	end
+
+	-- Fallback phá đèn trực tiếp nếu room không bị Module_Events xử lý hết
+	for _, desc in ipairs(room:GetDescendants()) do
+		if desc:IsA("Model") and (desc.Name == "LightStand" or desc.Name == "Chandelier") then
+			desc:SetAttribute("Shattered", true)
+			local neon = desc:FindFirstChild("Neon", true)
+			if neon and neon:IsA("BasePart") then
+				neon.Transparency = 1
+			end
+			for _, sub in ipairs(desc:GetDescendants()) do
+				if sub:IsA("Light") then
+					if sub:GetAttribute("OGBrightness") == nil then
+						sub:SetAttribute("OGBrightness", sub.Brightness)
+					end
+					sub.Brightness = 0
+					sub.Enabled = false
+				elseif sub:IsA("Sound") and sub.Name == "Break" then
+					pcall(function() sub:Play() end)
+				end
+			end
+		end
+	end
+end
+
+local function FixRoomLights(room)
+	if not room or not room.Parent then return end
+	local roomEntrance = room:FindFirstChild("RoomEntrance")
+	if not roomEntrance then return end
+
+	local camera = Workspace.CurrentCamera
+	if camera then
+		for _, c in ipairs(camera:GetChildren()) do
+			if c.Name == "Piece" then
+				c:Destroy()
+			end
+		end
+	end
+
+	if Module_Events and type(Module_Events.toggle) == "function" then
+		pcall(Module_Events.toggle, room, true, AmbientStorage[room])
+	end
+
+	for _, v in ipairs(room:GetDescendants()) do
+		if v:IsA("Model") and (v.Name == "LightStand" or v.Name == "Chandelier") and v:GetAttribute("Shattered") then
+			local primary = v.PrimaryPart or v:FindFirstChildWhichIsA("BasePart", true)
+			local dist = primary and (roomEntrance.Position - primary.Position).Magnitude or 0
+			task.delay(dist / 150, function()
+				local neon = v:FindFirstChild("Neon", true)
+				for _, d in ipairs(v:GetDescendants()) do
+					if d:IsA("Light") then
+						d.Enabled = true
+						TweenService:Create(d, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
+							Brightness = d:GetAttribute("OGBrightness") or 1
+						}):Play()
+					elseif d:IsA("Sound") then
+						TweenService:Create(d, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
+							Volume = d:GetAttribute("OGVolume") or 1
+						}):Play()
+					end
+				end
+				if neon and neon:IsA("BasePart") then
+					neon.Transparency = 0.2
+					neon.Material = Enum.Material.Neon
+				end
+				v:SetAttribute("Shattered", nil)
+			end)
+		end
+	end
+end
+
+local function StartFullRoomLightingControl(flickerDuration, shatterAll)
+	for _, room in ipairs(GetSortedRooms()) do
+		CacheRoomAmbient(room)
+		task.spawn(FlickerRoomLights, room, flickerDuration)
+		if shatterAll then
+			task.spawn(ShatterRoomLights, room)
+		end
+	end
+
+	local childAddedConn = Workspace.CurrentRooms.ChildAdded:Connect(function(newRoom)
+		if isDeactivated or hit then return end
+		CacheRoomAmbient(newRoom)
+		task.delay(0.15, function()
+			if isDeactivated or hit then return end
+			FlickerRoomLights(newRoom, flickerDuration)
+			if shatterAll then
+				ShatterRoomLights(newRoom)
+			end
+		end)
+	end)
+	table.insert(roomLightConnections, childAddedConn)
+
+	local latestRoomVal = ReplicatedStorage:FindFirstChild("GameData")
+		and ReplicatedStorage.GameData:FindFirstChild("LatestRoom")
+	if latestRoomVal and latestRoomVal:IsA("ValueBase") then
+		local changedConn = latestRoomVal.Changed:Connect(function(newIdx)
+			if isDeactivated or hit then return end
+			local room = Workspace.CurrentRooms:FindFirstChild(tostring(newIdx))
+			if room then
+				CacheRoomAmbient(room)
+				FlickerRoomLights(room, flickerDuration)
+				if shatterAll then
+					ShatterRoomLights(room)
+				end
+			end
+		end)
+		table.insert(roomLightConnections, changedConn)
+	end
+end
+
+local function StopFullRoomLightingControl()
+	for _, conn in ipairs(roomLightConnections) do
+		if conn and conn.Connected then
+			conn:Disconnect()
+		end
+	end
+	table.clear(roomLightConnections)
+end
 
 -- Tải Repentance asset
 local function LoadRepentanceAsset()
@@ -99,10 +278,10 @@ local function GiveDeerGodAchievement()
 end
 
 local deerDeathConfig = {
-	Type = "Auto", -- "Auto" | "Guiding" | "Curious" | "Blue" | "Yellow"
-	AutoFloorByGuiding = true, -- Hotel & Mines -> Guiding; floor khác -> Curious (bị liệt nếu Type ~= "Auto")
+	Type = "Auto",
+	AutoFloorByGuiding = true,
 	CounterKey = "DeerGod",
-	Limit = nil, -- nil/0/không phải số = không giới hạn; số > 0 (vd: 3) = chạm mốc quay lại từ đầu
+	Limit = nil,
 	Hints = {
 		"Claim has seen you.",
 		"It will consume anyone on sight.",
@@ -204,7 +383,6 @@ end
 
 -- Camera Shake Setup
 local CameraShaker = require(ReplicatedStorage.CameraShaker)
-local camara = Workspace.CurrentCamera
 local camShake = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(cf)
 	if Workspace.CurrentCamera then
 		Workspace.CurrentCamera.CFrame = Workspace.CurrentCamera.CFrame * cf
@@ -330,17 +508,12 @@ local function CleanupEntity()
 	if isDeactivated then return end
 	isDeactivated = true
 	StopChaseConnection()
+	StopFullRoomLightingControl()
 
 	if currentTween then pcall(function() currentTween:Cancel() end) end
-	if nodeConnection then nodeConnection:Disconnect(); nodeConnection = nil end
 
 	if deer and deer.Parent then
 		pcall(function() deer:Destroy() end)
-	end
-
-	local nodeSpawner = Workspace:FindFirstChild("DeerGodNode")
-	if nodeSpawner then
-		pcall(function() nodeSpawner:Destroy() end)
 	end
 end
 
@@ -426,7 +599,7 @@ local function CanSeePlayer(maxRange)
 
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
-	rayParams.FilterDescendantsInstances = {deer, Workspace:FindFirstChild("DeerGodNode")}
+	rayParams.FilterDescendantsInstances = {deer}
 
 	local result = Workspace:Raycast(origin, delta, rayParams)
 	return result and result.Instance and result.Instance:IsDescendantOf(char) or false
@@ -457,7 +630,6 @@ local function StartChasePlayer()
 			return
 		end
 
-		-- Khi người chơi chui vào tủ: dừng chase để vòng lặp lộ trình bên dưới chạy tiếp
 		if IsDeerHiddenRetro() then
 			reChaseCooldown = tick() + 1.0
 			StopChaseConnection()
@@ -497,7 +669,7 @@ local function PlayFailedCrucifixAnim()
 		currentTween = nil
 	end
 
-	local char, hrp = GetPlayerHRP()
+	local char = select(1, GetPlayerHRP())
 	local entityPivot = deer:GetPivot()
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -727,66 +899,8 @@ task.spawn(function()
 	end
 end)
 
----====== Create Node Entity ======---
-local entity = spawner.Create({
-	Entity = {
-		Name = "DeerGodNode",
-		Asset = "rbxassetid://83406552862223",
-		HeightOffset = 0
-	},
-	Lights = {
-		Flicker = {
-			Enabled = true,
-			Duration = 69
-		},
-		Shatter = true,
-		Repair = false
-	},
-	Earthquake = {
-		Enabled = false
-	},
-	CameraShake = {
-		Enabled = true,
-		Range = 100,
-		Values = {3.5, 20, 0.1, 1}
-	},
-	Movement = {
-		Speed = 0,
-		Delay = 0,
-		Reversed = false
-	},
-	Rebounding = {
-		Enabled = false
-	},
-	Damage = {
-		Enabled = false,
-		Range = 0,
-		Amount = 0
-	},
-	Crucifixion = {
-		Enabled = false,
-		Range = 40,
-		Resist = true,
-		Break = false
-	},
-	Death = {
-		Type = "Guiding",
-		Hints = {"Claim has seen you.", "It will consume anyone on sight.", "Do not look at it directly for too long!"},
-		Cause = "DeerGod"
-	}
-})
-
-entity:SetCallback("OnSpawned", function()
-	nodeConnection = RunService.RenderStepped:Connect(function()
-		if isDeactivated or hit then return end
-		local nodeObj = Workspace:FindFirstChild("DeerGodNode")
-		if nodeObj and nodeObj.PrimaryPart and ambush and ambush.Parent then
-			nodeObj.PrimaryPart.CFrame = ambush.CFrame
-		end
-	end)
-end)
-
-entity:Run()
+-- Bật full cơ chế chớp đèn & phá đèn toàn phòng (thay thế spawner phụ)
+StartFullRoomLightingControl(69, true)
 
 local followed = GetGitSound("https://github.com/Tinkgy111/Bang/blob/main/followed.mp3?raw=true", "chase")
 followed.Parent = deer
@@ -963,7 +1077,7 @@ task.spawn(function()
 				end
 			end)
 
-						local hints, colour = ResolveDeerDeathHints(deerDeathConfig)
+			local hints, colour = ResolveDeerDeathHints(deerDeathConfig)
 			if hints and #hints > 0 then
 				pcall(function()
 					local remoteFolder = ReplicatedStorage:FindFirstChild("RemotesFolder")
@@ -972,20 +1086,18 @@ task.spawn(function()
 					end
 				end)
 			end
-			
-			local statsFolder = game.ReplicatedStorage:WaitForChild("GameStats", 5)
 
+			local statsFolder = game.ReplicatedStorage:WaitForChild("GameStats", 5)
 			if statsFolder then
 				local playerStats = statsFolder:WaitForChild("Player_" .. player.Name, 5)
 				if playerStats then
 					local total = playerStats:WaitForChild("Total", 5)
 					local deathCause = total and total:WaitForChild("DeathCause", 5)
-
 					if deathCause then
 						deathCause.Value = "DeerGod"
 					end
 				end
-			end			
+			end
 
 			task.wait(0.2)
 			local curHum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -995,9 +1107,10 @@ task.spawn(function()
 			task.wait(3)
 			done = true
 		end
+	end
 end)
 
--- Map Tracking Logic (Đi từ phòng lùi sâu nhất phía sau lên phòng hiện tại và phòng kế tiếp)
+-- Map Tracking Logic
 local rooms = Workspace.CurrentRooms
 local value = ReplicatedStorage.GameData.LatestRoom.Value
 
@@ -1017,7 +1130,7 @@ local function BuildRouteRooms(latestIdx)
 	return route
 end
 
--- Tracking Line of Sight: thấy người chơi và không ở trong tủ thì bật StartChasePlayer
+-- Tracking Line of Sight
 task.spawn(function()
 	while task.wait(0.25) do
 		if hit or isDeactivated or not ambush or not ambush.Parent then break end
@@ -1029,7 +1142,7 @@ task.spawn(function()
 	end
 end)
 
--- Tìm điểm xuất phát ở phòng xa nhất phía sau (giống room5 -> room4 -> ... -> room)
+-- Tìm điểm xuất phát ở phòng xa nhất phía sau
 local routeRooms = BuildRouteRooms(value)
 local spawnRoomEntry = routeRooms[1]
 
@@ -1094,7 +1207,7 @@ task.spawn(function()
 		end
 	end
 
-			for _, entry in ipairs(routeRooms) do
+	for _, entry in ipairs(routeRooms) do
 		moveToRoom(entry.model)
 	end
 
