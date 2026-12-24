@@ -704,13 +704,16 @@ local entity = Spawner:Create({
 		HeightOffset = -0.5,
 	},
 	Lights = {
-		Flicker = {
-			Enabled = false,
-			Duration = 1,
-		},
-		Shatter = true,
-		Repair = false,
+	Flicker = {
+		Enabled = false,
+		Duration = 1,
+		AllRooms = false,
+		OnEnterRoom = false,
 	},
+	Shatter = true,
+	ShatterAllRooms = true,
+	Repair = false
+},
 	Earthquake = {
 		Enabled = false,
 	},
