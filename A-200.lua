@@ -2,7 +2,7 @@ local env = (getgenv and getgenv()) or _G
 env.OgHungerNewSpawner = nil
 
 local success, Spawner = pcall(function()
-	return loadstring(game:HttpGet("https://raw.githubusercontent.com/eoyoustme/Mayhem-Remake/refs/heads/main/OgHungerNewSpawner"))()
+	return loadstring(game:HttpGet("https://raw.githubusercontent.com/eoyoustme/Mayhem-Remake/refs/heads/main/OgHungerNewSpawner"), "OgHungerNewSpawner")()
 end)
 
 if not success or not Spawner then
@@ -186,7 +186,7 @@ entity:SetCallback("OnStartMoving", function()
 			if windSound and windSound:IsA("Sound") then
 				windSound.RollOffMinDistance = WIND_MIN_DISTANCE
 				windSound.RollOffMaxDistance = WIND_MAX_DISTANCE
-				windSound:Play()
+				pcall(function() windSound:Play() end)
 			end
 		end
 	end)
